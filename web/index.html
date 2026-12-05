@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ComfyModelManager · 模型迁移管家</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <span class="logo">◈</span>
+    <div>
+      <h1>ComfyModelManager</h1>
+      <p>ComfyUI 模型迁移 · 多环境共享管家</p>
+    </div>
+  </div>
+  <nav class="tabs" id="tabs">
+    <button class="tab active" data-tab="scan">① 体检</button>
+    <button class="tab" data-tab="plan">② 规划</button>
+    <button class="tab" data-tab="execute">③ 执行</button>
+    <button class="tab" data-tab="configure">④ 配置</button>
+    <button class="tab" data-tab="verify">⑤ 验证</button>
+    <button class="tab" data-tab="rollback">⑥ 回滚</button>
+    <button class="tab" data-tab="hotcold">⑦ 热冷调优</button>
+    <button class="tab" data-tab="snapshot">⑧ 节点快照</button>
+  </nav>
+</header>
+
+<main>
+  <!-- ① 体检 -->
+  <section class="panel active" id="panel-scan">
+    <div class="card">
+      <h2>环境体检</h2>
+      <p class="sub">扫描 ComfyUI 安装目录，查看磁盘、模型体积、链接与配置状态。只读操作。</p>
+      <div class="row">
+        <label>ComfyUI 根目录</label>
+        <input id="scan-root" placeholder="D:\Ai\ComfyUI_windows_portable">
+        <button class="btn primary" onclick="doScan()">开始扫描</button>
+      </div>
+      <div class="quick-paths" id="quick-paths"></div>
+    </div>
+    <div id="scan-result"></div>
+  </section>
+
+  <!-- ② 规划 -->
+  <section class="panel" id="panel-plan">
+    <div class="card">
+      <h2>迁移规划</h2>
+      <p class="sub">两种模式：手动勾选要迁的目录；或按常用工作流自动保留其模型在 SSD，其余迁移。</p>
+      <div class="mode-switch">
+        <button class="mode-btn active" id="mode-manual" onclick="setPlanMode('manual')">A · 手动勾选目录</button>
+        <button class="mode-btn" id="mode-workflow" onclick="setPlanMode('workflow')">B · 按工作流保留</button>
+      </div>
+      <div class="row">
+        <label>源 models 目录</label>
+        <input id="plan-src" placeholder="D:\Ai\ComfyUI_windows_portable\ComfyUI\models">
+      </div>
+      <div class="row">
+        <label>目标仓库路径</label>
+        <input id="plan-repo" placeholder="E:\AIStore\ComfyModels">
+        <button class="btn" onclick="loadPlanDirs()">读取目录</button>
+      </div>
+
+      <!-- 模式 A：手动 -->
+      <div id="plan-manual">
+        <label class="chk"><input type="checkbox" id="plan-merge"> 先并入另一套 ComfyUI 的已有模型（复制不删除）</label>
+        <input id="plan-old" placeholder="E 盘旧安装 models 目录（可选）">
+        <div id="plan-dirlist" class="dirlist"></div>
+        <div class="row"><button class="btn primary" onclick="doPlan()">生成方案</button></div>
+      </div>
+
+      <!-- 模式 B：工作流保留 -->
+      <div id="plan-workflow" style="display:none">
+        <p class="sub" style="margin:8px 0">勾选常用工作流（默认选中 <code>use</code> 组），其依赖的模型会保留在 SSD，其余迁移到仓库。</p>
+        <div class="row"><label>ComfyUI 根目录</label><input id="wf-root" placeholder="D:\Ai\ComfyUI_windows_portable"></div>
+        <div class="row"><button class="btn" onclick="loadWorkflows()">扫描工作流</button></div>
+        <div id="wf-list" class="dirlist"></div>
+        <div class="row"><button class="btn primary" onclick="doWorkflowPlan()">生成保留方案</button></div>
+      </div>
+
+      <div id="plan-result"></div>
+    </div>
+  </section>
+
+  <!-- ③ 执行 -->
+  <section class="panel" id="panel-execute">
+    <div class="card">
+      <h2>执行迁移</h2>
+      <p class="sub">破坏性操作：执行前会二次确认。进度实时显示，可随时查看日志。</p>
+      <div id="execute-summary" class="notice">请先在「规划」中生成方案。</div>
+      <div class="row">
+        <button class="btn danger" id="btn-migrate" onclick="doMigrate()" disabled>确认迁移（二次确认）</button>
+      </div>
+      <div id="job-area" class="job-area" style="display:none">
+        <div class="progress"><div class="bar" id="job-bar"></div></div>
+        <div class="job-log" id="job-log"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ④ 配置 -->
+  <section class="panel" id="panel-configure">
+    <div class="card">
+      <h2>共享配置</h2>
+      <p class="sub">为第二套 ComfyUI 生成 extra_model_paths.yaml、自定义目录联接与多实例启动脚本。</p>
+      <div class="row"><label>E 端 ComfyUI 根目录</label><input id="cfg-root" placeholder="E:\AIStore\ComfyUI_windows_portable"></div>
+      <div class="row"><label>共享仓库</label><input id="cfg-repo" placeholder="E:\AIStore\ComfyModels"></div>
+      <div class="row"><label>models 目录（默认 root\models）</label><input id="cfg-models" placeholder="留空自动推断"></div>
+      <div class="row"><label>实例端口</label><input id="cfg-port" value="8189" type="number"></div>
+      <button class="btn primary" onclick="doConfigure()">生成配置</button>
+      <div id="cfg-result"></div>
+    </div>
+  </section>
+
+  <!-- ⑤ 验证 -->
+  <section class="panel" id="panel-verify">
+    <div class="card">
+      <h2>迁移验证</h2>
+      <p class="sub">检查链接有效性、目录一致性、空间释放情况。</p>
+      <div class="row"><label>源 models 目录</label><input id="verify-src" placeholder="D:\...\ComfyUI\models"></div>
+      <div class="row"><label>共享仓库</label><input id="verify-repo" placeholder="E:\AIStore\ComfyModels"></div>
+      <div class="row"><label>E 端 models（可选）</label><input id="verify-e" placeholder="留空跳过"></div>
+      <button class="btn primary" onclick="doVerify()">运行验证</button>
+      <div id="verify-result"></div>
+    </div>
+  </section>
+
+  <!-- ⑥ 回滚 -->
+  <section class="panel" id="panel-rollback">
+    <div class="card">
+      <h2>回滚迁移</h2>
+      <p class="sub">依据 manifest 撤销最近一次迁移。破坏性操作，需二次确认。</p>
+      <div id="rollback-info" class="notice">加载中…</div>
+      <button class="btn danger" onclick="doRollback()">回滚最近一次迁移（二次确认）</button>
+      <div id="rollback-result"></div>
+    </div>
+  </section>
+
+  <!-- ⑦ 热冷调优 -->
+  <section class="panel" id="panel-hotcold">
+    <div class="card">
+      <h2>热 / 冷调优</h2>
+      <p class="sub">目标盘是机械盘时，把常用模型从仓库安全「回热」到 SSD。严格走「删联接→建真实目录→复制」流程，不会误删仓库文件。</p>
+      <div class="row"><label>源 models 目录</label><input id="hc-src" placeholder="D:\...\ComfyUI\models"></div>
+      <div class="row"><label>共享仓库</label><input id="hc-repo" placeholder="E:\AIStore\ComfyModels"></div>
+      <div class="row"><label>目录名</label><input id="hc-dir" placeholder="diffusion_models" oninput="loadHotFiles()"></div>
+      <div class="row"><label>模型文件名（可点下方列表填入）</label><input id="hc-file" placeholder="minimax_h3_hybrid_...int8.safetensors"></div>
+      <div id="hc-files" class="dirlist" style="max-height:220px"></div>
+      <button class="btn danger" onclick="doHotcold()">回热这一个模型（二次确认）</button>
+      <div id="hc-result"></div>
+      <h3 style="margin-top:18px">已回热的模型</h3>
+      <div id="hot-list"></div>
+      <div class="tip">标准目录（diffusion_models / unet / loras / vae / text_encoders / clip…）只回热选中的单个文件，并自动给 D 端写 yaml，其余模型仍从 E 盘可见；自定义目录（LLM / audiodit / Qwen3-TTS…）无法用 yaml 映射，只能整目录复制，界面会明确标注。</div>
+    </div>
+  </section>
+
+  <!-- ⑧ 节点快照 -->
+  <section class="panel" id="panel-snapshot">
+    <div class="card">
+      <h2>节点快照</h2>
+      <p class="sub">记录某套 ComfyUI 安装了哪些自定义节点（名称 + git 地址）。节点装乱或冲突时，可对照快照、并把 git 节点拉回最新版本。配合 ComfyUI-Manager 的 snapshot 使用效果更好。</p>
+      <div class="row">
+        <label>ComfyUI 根目录</label>
+        <input id="snap-root" placeholder="D:\Ai\ComfyUI_windows_portable">
+        <button class="btn primary" onclick="exportSnap()">导出当前节点</button>
+      </div>
+      <div class="tip">导出会扫描该目录的 custom_nodes，把节点清单存入 manifest.json。恢复时会对每个 git 节点执行 git pull，缺失节点会在报告中列出（不会自动安装）。</div>
+      <h3 style="margin-top:18px">已保存的快照</h3>
+      <div id="snap-list"></div>
+    </div>
+  </section>
+</main>
+
+<!-- 全局任务面板：任何页面点击确认后弹出，显示进度与日志 -->
+<div id="floating-job" class="floating-job">
+  <div class="fj-head">
+    <span class="fj-title">◈ 任务进行中</span>
+    <span id="fj-status" class="fj-status">运行中</span>
+    <button class="fj-close" onclick="hideFloatingJob()" title="收起（任务仍在后台运行）">×</button>
+  </div>
+  <div class="progress"><div class="bar" id="fj-bar"></div></div>
+  <div class="fj-pct" id="fj-pct">准备中…</div>
+  <div class="job-log" id="fj-log"></div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="/app.js"></script>
+</body>
+</html>
