@@ -37,6 +37,7 @@
 1. 进入「⑪ 总启动器」→「新建实例」。
 2. 填场景名（字母/数字/中文/短横/下划线），端口留空自动分配。
 3. 点「确认新建」→ 后台克隆基准目录（site-packages 走硬链接，物理约 0.17 GB），自动生成 yaml 挂 E 仓库、生成 `run-port-<端口>.bat`。
+   - 新实例会**继承基准 `run_nvidia_gpu.bat` 的启动参数**（`--windows-standalone-build --enable-manager --enable-manager-legacy-ui`）：既写进生成的 bat，也用于界面「启动」。可在「A1 初始化 → 启动参数（继承基准 bat）」修改，留空则不带任何参数。
 4. 任务完成后实例表出现新行。
 
 ### 3.2 启动 / 停止 / 重启
@@ -129,6 +130,9 @@
 - `-old` 的 `extra_model_paths.yaml` 已改为指向该池的 `ssd_pool` 段（原 `workflow_keep` 断链段已移除并备份为 `.bak`），用 `-old` 启动时读到的是 D 池模型，E 全量库作回落。
 
 > 注意：①「升温」是 copy2（E 源保留），但这次 `-old` 的 32 个是**同卷移动**（E 本就没有那 28 个大模型）；②工具 `mount()` 只写白名单类别，`LLM` 不在其中，新实例若要挂 LLM 需在 yaml 手动加一行 `LLM: LLM`；③之前诊断出的 6 个中文名 loras（如 NSFW-Image-Edit-V3）只在 E 仓库、不在 D 池，属正常。
+
+**导入工作流提示缺 `LLM` 里的 `.gguf` 模型时怎么办（手动改 yaml）：**
+`LLM` 在 ComfyUI 里没有默认搜索根，只由 yaml 创建，工具挂载不会写它。打开该实例的 `extra_model_paths.yaml`（C2 面板会显示选中实例的路径），在 `ssd_pool` 段内按其它类别的缩进补一行 `LLM: LLM`；若要让 E 仓库里的 gguf 也可见，在 `shared_repo` 段同样补一行。改完**重启实例**生效。D 池 `D:\AIStore\ComfyModels\LLM` 现有 3 个 gguf（Qwen-Image `pe_i2i/pe_t2i`），E 仓库 `E:\AIStore\ComfyModels\LLM` 另有 3 个，两边文件名不同、不会冲突。
 
 ---
 

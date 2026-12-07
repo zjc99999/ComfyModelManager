@@ -60,6 +60,7 @@
       </div>
       <div class="row"><label>全局下载代理</label><input id="setup-dl" placeholder="http://127.0.0.1:3067"></div>
       <div class="row"><label>全局 API 代理</label><input id="setup-api" placeholder="留空表示不使用"></div>
+      <div class="row"><label>启动参数（继承基准 bat）</label><input id="setup-launch-args" style="width:420px" placeholder="--windows-standalone-build --enable-manager --enable-manager-legacy-ui"></div>
       <div class="row"><label>SSD 共享池目录</label><input id="setup-ssd-pool" placeholder="D:\AIStore\ComfyModels"></div>
       <div class="row"><label>SSD 升温来源仓库</label><input id="setup-ssd-repo" placeholder="留空 = 用共享模型仓库（E 盘）"></div>
       <div class="row"><label>SSD 池容量上限 (GB)</label><input id="setup-ssd-limit" type="number" placeholder="150" style="width:110px"></div>
@@ -269,6 +270,7 @@
       </div>
       <div id="inst-summary" class="notice">加载中…</div>
       <div id="inst-table"></div>
+      <div class="tip">导入工作流后若提示缺模型：<b>标准类别</b>（diffusion_models / loras / vae / text_encoders…）用 <b>C2 SSD 共享池</b>「挂载」即可；<b>自定义目录</b>（LLM / audiodit / Qwen3-TTS…）不会自动挂载，需在实例 <code>extra_model_paths.yaml</code> 手动补一行（如 <code>LLM: LLM</code>）并重启——具体步骤见 C2 面板的黄色提示。</div>
     </div>
 
     <div class="card">
@@ -314,7 +316,7 @@
       <div class="row">
         <label>扫描来源</label>
         <select id="node-source">
-          <option value="asset-old">资产源 -old（54 个旧节点，待拆解）</option>
+          <option value="asset-old">资产源 -old</option>
         </select>
         <button class="btn primary" onclick="doScanNodes()">扫描并登记</button>
         <button class="btn" onclick="loadNodes()">刷新列表</button>
@@ -393,11 +395,23 @@
       <h3>挂载到实例</h3>
       <p class="sub">挂载会在该实例 yaml 末尾追加 <code>ssd_pool</code> 段（排在 shared_repo 之后 → ComfyUI insert(0) 使 SSD 优先命中）。重启实例生效。</p>
       <div class="row">
-        <label>实例 <select id="ssd-instance"></select></label>
+        <label>目标实例</label>
+        <select id="ssd-instance"></select>
         <button class="btn primary" onclick="doSsdMount()">挂载 SSD 池</button>
         <button class="btn" onclick="doSsdUnmount()">卸载挂载</button>
       </div>
       <div id="ssd-mount-result"></div>
+      <div id="ssd-mounted" class="notice">读取中…</div>
+      <div class="notice warn" id="ssd-llm-tip">
+        <b>⚠ 自定义目录（LLM / audiodit / Qwen3-TTS 等）不会随「挂载 SSD 池」自动写入</b><br>
+        挂载只写标准类别，<code>LLM</code> 不在其中。若导入的工作流提示缺 <code>LLM</code> 里的 <code>.gguf</code> 模型，需<b>手动改 yaml</b>：打开选中实例的 <code>extra_model_paths.yaml</code>（路径见下方），在 <code>ssd_pool</code> 段内按其它类别的缩进补一行 <code>LLM: LLM</code>；若要让 E 仓库的 gguf 也可见，在 <code>shared_repo</code> 段同样补一行。改完<b>重启实例</b>生效。
+        <pre>ssd_pool:
+    base_path: D:\AIStore\ComfyModels
+    is_default: true
+    checkpoints: checkpoints
+    LLM: LLM          ← 手动补这行（对齐缩进）</pre>
+        选中实例 yaml：<code id="ssd-llm-yamlpath">—</code>
+      </div>
     </div>
     <div class="card">
       <h3>池中模型（可卸载）</h3>
@@ -426,6 +440,16 @@
 </div>
 
 <div id="toast" class="toast"></div>
+<div id="inst-console-backdrop" class="confirm-backdrop" style="display:none">
+  <div class="confirm-box" style="width:min(920px,94vw);max-height:88vh;display:flex;flex-direction:column">
+    <h3 id="instlog-title">实时日志</h3>
+    <div id="instlog-meta" class="notice" style="margin:4px 0 8px">读取中…</div>
+    <div id="instlog-viewer" class="log-viewer"></div>
+    <div class="row" style="justify-content:flex-end;margin-top:10px">
+      <button class="btn" onclick="closeInstLog()">关闭</button>
+    </div>
+  </div>
+</div>
 <div id="confirm-backdrop" class="confirm-backdrop" style="display:none">
   <div class="confirm-box">
     <h3 id="confirm-title">确认操作</h3>

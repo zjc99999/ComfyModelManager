@@ -128,7 +128,8 @@ code{background:#0d1320;padding:1px 5px;border-radius:4px;font-family:Consolas,m
 /* Log viewer */
 select{background:#111725;border:1px solid var(--line);color:var(--txt);padding:9px 11px;border-radius:8px;font-size:12.5px;min-width:180px}
 select:focus{outline:none;border-color:var(--accent)}
-.log-viewer{background:#0b101b;border:1px solid var(--line);border-radius:8px;padding:12px;font-family:Consolas,monospace;font-size:11.5px;color:#a9c4ff;height:520px;overflow:auto;white-space:pre-wrap;line-height:1.6}
+.log-viewer{background:#0b101b;border:1px solid var(--line);border-radius:8px;padding:12px;font-family:Consolas,monospace;font-size:11.5px;color:#c3d5f5;height:520px;overflow:auto;white-space:pre-wrap;line-height:1.6}
+#instlog-viewer{height:62vh;min-height:320px;flex:1}
 .log-viewer .ln{display:block}
 .log-viewer .empty{color:var(--muted)}
 /* Migration status */

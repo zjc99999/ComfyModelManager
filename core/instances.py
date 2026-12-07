@@ -33,6 +33,9 @@ DEFAULT_PORT_START = 8188
 DEFAULT_PORT_END = 8200
 DEFAULT_REPO = "E:/AIStore/ComfyModels"
 DEFAULT_DOWNLOAD_PROXY = "http://127.0.0.1:3067"
+# Launch flags carried over from the base portable's run_nvidia_gpu.bat. Applied
+# to both the UI launch path and the generated per-port bat of new instances.
+DEFAULT_LAUNCH_ARGS = "--windows-standalone-build --enable-manager --enable-manager-legacy-ui"
 LOG_SUBDIR = common.LOG_DIR / "instances"
 
 # NTFS hard-link sharing: site-packages (5.32 GB, incl. torch 3.95 GB) barely
@@ -63,6 +66,7 @@ SETUP_DEFAULTS = {
     "port_end": DEFAULT_PORT_END,
     "download_proxy": DEFAULT_DOWNLOAD_PROXY,
     "api_proxy": "",
+    "launch_args": DEFAULT_LAUNCH_ARGS,
     # Phase 4 · D-drive SSD shared pool (ARCHITECTURE §4.2).
     "ssd_pool": "D:/AIStore/ComfyModels",
     # Source pool to promote hot models from; empty = use shared_repo (E).
@@ -720,6 +724,29 @@ def rollback_upgrade(iid: str, backup_path: str, jid: str | None = None) -> dict
 # --------------------------------------------------------------------------
 # start / stop
 # --------------------------------------------------------------------------
+def parse_launch_args(value) -> list[str]:
+    """Split the configured launch-args string into a safe argv list.
+
+    Only flags/options composed of letters, digits and -_./=: are accepted;
+    anything else (shell metacharacters, quotes, spaces inside a token) is
+    rejected so a bad config string cannot inject extra commands.
+    """
+    if not value:
+        return []
+    parts = str(value).split()
+    for p in parts:
+        if not re.fullmatch(r"[-]{1,2}[\w\-./=:]+", p):
+            raise common.SafeError(f"非法启动参数：{p!r}")
+    return parts
+
+
+def launch_args_for(rec: dict | None = None) -> list[str]:
+    """Effective launch flags for an instance: global config, optional per-instance override."""
+    if rec and isinstance(rec.get("launch_args"), str) and rec.get("launch_args").strip():
+        return parse_launch_args(rec["launch_args"])
+    return parse_launch_args(setup_config().get("launch_args", DEFAULT_LAUNCH_ARGS))
+
+
 def _build_env(rec: dict) -> tuple[dict, dict]:
     ep = effective_proxy(rec)
     env = os.environ.copy()
@@ -778,14 +805,16 @@ def start_instance(iid: str, jid: str | None = None) -> dict:
         raise common.SafeError(f"端口 {port} 已被占用，无法启动")
 
     env, ep = _build_env(rec)
+    extra_args = launch_args_for(rec)
     LOG_SUBDIR.mkdir(parents=True, exist_ok=True)
     lf = LOG_SUBDIR / f"{iid}.log"
     flags = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0) | getattr(subprocess, "DETACHED_PROCESS", 0)
-    common.log(f"start instance {iid}: {py} -s {main} --port {port} (dl={ep['download_proxy']!r} api={ep['api_proxy']!r})", jid)
+    argv = [str(py), "-s", str(main), "--port", str(port)] + extra_args
+    common.log(f"start instance {iid}: {' '.join(argv)} (dl={ep['download_proxy']!r} api={ep['api_proxy']!r})", jid)
     try:
         with open(lf, "ab") as out:
             proc = subprocess.Popen(
-                [str(py), "-s", str(main), "--port", str(port)],
+                argv,
                 cwd=str(root), env=env, stdout=out, stderr=subprocess.STDOUT,
                 creationflags=flags,
             )

@@ -212,9 +212,17 @@ def configure(e_comfy_root: str, repo: str, e_models: str | None = None,
         launch_root = root
         main_arg = "main.py"
     bat = root.parent / f"run-port-{port}.bat"
+    # Carry the base portable's launch flags (windows-standalone-build / manager
+    # etc.) into the generated bat, matching the UI launch path. Read from setup
+    # config directly to avoid a circular import with core.instances.
+    cfg_all = common.get_config() or {}
+    setup = cfg_all.get("setup") if isinstance(cfg_all, dict) else {}
+    launch_args = (setup.get("launch_args") if isinstance(setup, dict) else "") \
+        or "--windows-standalone-build --enable-manager --enable-manager-legacy-ui"
+    extra = (" " + str(launch_args).strip()) if str(launch_args).strip() else ""
     if not bat.exists():
         bat.write_text(
-            f"@echo off\ncd /d \"{launch_root}\"\n.\\python_embeded\\python.exe -s {main_arg} --port {port}\npause\n",
+            f"@echo off\ncd /d \"{launch_root}\"\n.\\python_embeded\\python.exe -s {main_arg} --port {port}{extra}\npause\n",
             encoding="utf-8",
         )
     return {"yaml": str(yaml_path), "backup": backup, "junctions": linked, "bat": str(bat)}

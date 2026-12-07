@@ -89,6 +89,27 @@ class Handler(BaseHTTPRequestHandler):
             if path == "/api/jobs":
                 return self._json({"jobs": common.list_jobs()})
             if path == "/api/logs":
+                source_kind = q.get("source", [""])[0].strip()
+                if source_kind == "instance":
+                    iid = q.get("id", [""])[0].strip()
+                    if not all(c.isalnum() or c in "._-" for c in iid):
+                        return self._json({"error": "非法实例 ID"}, 400)
+                    p = instances.LOG_SUBDIR / f"{iid}.log"
+                    text = p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+                    tail = int(q.get("tail", ["3000"])[0] or 3000)
+                    tail = max(50, min(tail, 50000))
+                    needle = q.get("q", [""])[0]
+                    lines = text.splitlines()
+                    total = len(lines)
+                    if needle:
+                        lines = [ln for ln in lines if needle.lower() in ln.lower()]
+                    matched = len(lines)
+                    if tail and len(lines) > tail:
+                        lines = lines[-tail:]
+                    return self._json({"source": f"instance:{iid}", "lines": lines,
+                                       "total": total, "matched": matched,
+                                       "truncated": matched > len(lines),
+                                       "path": str(p), "exists": p.exists()})
                 jid = q.get("job", [""])[0].strip()
                 tail = int(q.get("tail", ["5000"])[0] or 5000)
                 tail = max(50, min(tail, 50000))

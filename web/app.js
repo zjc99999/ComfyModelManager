@@ -79,6 +79,7 @@ async function loadSetup(){
     if($('setup-ssd-pool')) $('setup-ssd-pool').value = s.ssd_pool || '';
     if($('setup-ssd-repo')) $('setup-ssd-repo').value = s.ssd_repo || '';
     if($('setup-ssd-limit')) $('setup-ssd-limit').value = s.ssd_pool_limit_gb || 150;
+    if($('setup-launch-args')) $('setup-launch-args').value = s.launch_args || '';
     $('setup-result').textContent = '已读取当前配置。';
   }catch(e){ $('setup-result').textContent = '读取失败：'+e.message; }
 }
@@ -95,6 +96,7 @@ async function saveSetup(){
     ssd_pool: $('setup-ssd-pool') ? $('setup-ssd-pool').value.trim() : '',
     ssd_repo: $('setup-ssd-repo') ? $('setup-ssd-repo').value.trim() : '',
     ssd_pool_limit_gb: $('setup-ssd-limit') ? $('setup-ssd-limit').value.trim() : '',
+    launch_args: $('setup-launch-args') ? $('setup-launch-args').value.trim() : '',
   };
   try{
     const d = await api('/api/setup', body);
@@ -624,6 +626,42 @@ async function loadLogs(refreshJobs){
   }catch(e){ toast(e.message,true); }
 }
 
+// ---------- live instance console (D1 总启动器) ----------
+let instLogTimer = null;
+let instLogId = null;
+function stripAnsi(s){
+  return String(s).replace(/\x1b\[[0-9;]*m/g,'').replace(/\x1b\][^\x07]*\x07/g,'');
+}
+async function openInstLog(iid){
+  instLogId = iid;
+  $('instlog-title').textContent = '实时日志 · '+(iid==='inst-default'?'基准实例':iid);
+  $('inst-console-backdrop').style.display='flex';
+  $('instlog-viewer').innerHTML='<span class="empty">连接中…</span>';
+  await refreshInstLog();
+  if(instLogTimer) clearInterval(instLogTimer);
+  instLogTimer = setInterval(refreshInstLog, 2000);
+}
+function closeInstLog(){
+  if(instLogTimer){ clearInterval(instLogTimer); instLogTimer=null; }
+  instLogId=null;
+  $('inst-console-backdrop').style.display='none';
+}
+async function refreshInstLog(){
+  if(!instLogId) return;
+  try{
+    const d = await api('/api/logs?source=instance&id='+encodeURIComponent(instLogId)+'&tail=3000');
+    const box=$('instlog-viewer');
+    // follow tail: only auto-scroll when already near bottom
+    const nearBottom = box.scrollHeight - box.scrollTop - box.clientHeight < 60;
+    if(!d.lines.length){ box.innerHTML='<span class="empty">（日志为空——实例刚启动或尚未输出）</span>'; return; }
+    box.innerHTML=d.lines.map(ln=>{
+      const div=document.createElement('span'); div.className='ln'; div.textContent=stripAnsi(ln); return div.outerHTML;
+    }).join('');
+    $('instlog-meta').textContent='共 '+d.total+' 行'+(d.truncated?' · 仅显示末尾 '+d.lines.length+' 行':'')+' · 每 2 秒自动刷新';
+    if(nearBottom) box.scrollTop=box.scrollHeight;
+  }catch(e){ $('instlog-viewer').innerHTML='<span class="empty">读取失败：'+esc(e.message)+'</span>'; }
+}
+
 // ---------- ⑩ 迁移状态 ----------
 async function loadStatus(){
   const src=$('st-src').value.trim(), repo=$('st-repo').value.trim();
@@ -721,7 +759,8 @@ async function loadInstances(){
       const label = isBase ? (it.running?'停止基准':'启动基准') : (it.running?'停止':'启动');
       const ops = it.running
         ? '<button class="btn" onclick="doStopInstance(\''+id+'\')">停止</button> '
-          +'<button class="btn'+(isBase?' danger':'')+'" onclick="doStartInstance(\''+id+'\',true)">重启</button>'
+          +'<button class="btn'+(isBase?' danger':'')+'" onclick="doStartInstance(\''+id+'\',true)">重启</button> '
+          +'<button class="btn primary" onclick="openInstLog(\''+id+'\')">实时日志</button>'
         : '<button class="btn'+(isBase?' danger':' primary')+'" onclick="doStartInstance(\''+id+'\')">'+label+'</button>';
       h+='<tr><td><b>'+esc(it.name)+(isBase?' <span class="badge warn">基准目录·勿日常使用</span>':'')+'</b><br><span style="font-size:12px;color:#889">'+esc(it.scene||'')+'</span></td>'
         +'<td style="font-size:12px;word-break:break-all">'+esc(it.path)+'</td>'
@@ -836,6 +875,12 @@ let nodeData=null;
 async function loadNodes(){
   try{
     const d=await api('/api/nodes'); nodeData=d.result||{};
+    // source dropdown: asset-old + every registered instance (reuse nodeData.instances)
+    const sel=$('node-source'); const cur=sel.value||'asset-old';
+    const oldCount=(nodeData.compare||{}).asset_total||0;
+    sel.innerHTML='<option value="asset-old">资产源 -old'+(oldCount?'（'+oldCount+' 个已登记）':'')+'</option>'+
+      (nodeData.instances||[]).map(i=>'<option value="'+esc(i.id)+'">实例 '+esc(i.name)+'（'+esc(i.scene||'')+'）</option>').join('');
+    sel.value=[...sel.options].some(o=>o.value===cur)?cur:'asset-old';
     const cmp=nodeData.compare||{}, scans=nodeData.last_scan||{};
     const scanLines=Object.entries(scans).map(([k,v])=>esc(v.label||k)+'：'+v.count+' 个（'+esc(v.time)+'）').join('　·　')||'尚未扫描';
     $('node-summary').textContent='已登记 '+cmp.total+' 个节点（已装 '+cmp.installed_total+' / 资产源 '+cmp.asset_total+'）　·　最近扫描：'+scanLines;
@@ -872,8 +917,7 @@ async function doScanNodes(){
   if(!confirm('扫描 '+root+' 的 custom_nodes 并登记？只读取元数据，不安装或改动节点。')) return;
   try{
     const d=await api('/api/nodes/scan',{root,source:src,label:src==='asset-old'?'资产源 -old':(nodeData?.instances||[]).find(i=>i.id===src)?.name||src});
-    startJob(d.job);
-    setTimeout(loadNodes,2000);
+    startJob(d.job, ()=>{ loadNodes(); });
   }catch(e){ toast(e.message,true); }
 }
 async function doVerifyNode(name,verified){
@@ -1032,11 +1076,30 @@ async function loadSsdPool(){
       '已用 <b>'+esc(s.used_gb)+' GB</b> / 上限 '+esc(s.limit_gb)+' GB ('+esc(s.pct)+'%) · 剩余 '+esc(s.free_gb)+' GB · 文件 '+esc(s.files)+' 个'+
       (s.exists?'':' <span style="color:#e6a23c">（池目录尚不存在，升温首个模型时自动创建）</span>');
     $('ssd-bar').style.width = Math.min(100, s.pct||0)+'%';
-    // mounted instances
+    // mounted instances: show clearly which instances already have the ssd_pool section
+    const mounted = s.mounted_instances || [];
     const insts = (await api('/api/instances')).instances || [];
+    const nameById = {}; insts.forEach(i=>nameById[i.id]=i.name);
+    const mEl = $('ssd-mounted');
+    if(mounted.length){
+      mEl.className = 'notice ok';
+      mEl.innerHTML = '<b>已挂载 SSD 池的实例（'+mounted.length+'）：</b> '+
+        mounted.map(id=>'<span class="badge ssd">'+esc(nameById[id]||id)+'</span>').join(' ')+
+        '<br><span style="font-size:12px">这些实例的 extra_model_paths.yaml 已含 ssd_pool 段，重启实例后生效。</span>';
+    } else {
+      mEl.className = 'notice';
+      mEl.textContent = '当前还没有实例挂载 SSD 池。选中上方实例并点「挂载 SSD 池」即可。';
+    }
     const sel = $('ssd-instance'); const old = sel.value;
-    sel.innerHTML = insts.map(i=>'<option value="'+esc(i.id)+'">'+esc(i.name)+'</option>').join('');
+    sel.innerHTML = insts.map(i=>'<option value="'+esc(i.id)+'">'+esc(i.name)+(mounted.includes(i.id)?'（已挂载）':'')+'</option>').join('');
     if(old && [...sel.options].some(o=>o.value===old)) sel.value = old;
+    // show the selected instance's yaml path next to the manual-LLM tip
+    const ypEl = $('ssd-llm-yamlpath');
+    if(ypEl){
+      const rec = insts.find(i=>i.id===sel.value);
+      ypEl.textContent = rec ? (rec.path.replace(/\\/g,'/').replace(/\/+$/,'')+'/ComfyUI/extra_model_paths.yaml') : '—';
+      sel.onchange = ()=>{ const r=insts.find(i=>i.id===sel.value); ypEl.textContent=r?(r.path.replace(/\\/g,'/').replace(/\/+$/,'')+'/ComfyUI/extra_model_paths.yaml'):'—'; };
+    }
     // category dropdown from YAML categories present as candidates
     const promoted = s.promoted || [];
     $('ssd-promoted').innerHTML = promoted.length
@@ -1080,13 +1143,21 @@ async function doSsdDemote(rel){
 async function doSsdMount(){
   const iid=$('ssd-instance').value; if(!iid) return toast('请先选择实例',true);
   if(!confirm('给该实例挂载 SSD 池？会修改其 extra_model_paths.yaml，重启实例后生效。')) return;
-  try{ const d=await api('/api/ssd-pool/mount',{id:iid}); startJob(d.job,()=>{toast('挂载完成，重启实例生效');loadSsdPool();}); }
+  try{ const d=await api('/api/ssd-pool/mount',{id:iid}); startJob(d.job,()=>{
+    toast('挂载完成，重启实例生效');
+    $('ssd-mount-result').innerHTML='<div class="notice ok">已给实例挂载 SSD 池，重启该实例后生效。</div>';
+    loadSsdPool();
+  }); }
   catch(e){ toast(e.message,true); }
 }
 async function doSsdUnmount(){
   const iid=$('ssd-instance').value; if(!iid) return toast('请先选择实例',true);
   if(!confirm('从该实例卸载 SSD 池挂载？')) return;
-  try{ const d=await api('/api/ssd-pool/unmount',{id:iid}); startJob(d.job,()=>{toast('已卸载挂载');loadSsdPool();}); }
+  try{ const d=await api('/api/ssd-pool/unmount',{id:iid}); startJob(d.job,()=>{
+    toast('已卸载挂载');
+    $('ssd-mount-result').innerHTML='<div class="notice">已从该实例卸载 SSD 池挂载。</div>';
+    loadSsdPool();
+  }); }
   catch(e){ toast(e.message,true); }
 }
 
