@@ -10,10 +10,39 @@ body{margin:0;background:var(--bg);color:var(--txt);font-family:"Segoe UI",syste
 .brand .logo{font-size:30px;color:var(--accent)}
 .brand h1{margin:0;font-size:18px;letter-spacing:.3px}
 .brand p{margin:0;font-size:11px;color:var(--muted)}
-.tabs{display:flex;gap:4px;flex-wrap:wrap}
-.tab{background:transparent;border:1px solid transparent;color:var(--muted);padding:7px 13px;border-radius:8px;cursor:pointer;font-size:13px;transition:.15s}
+.tabs{display:flex;gap:4px;flex-wrap:wrap;align-items:center}
+.tab{background:transparent;border:1px solid transparent;border-left:3px solid transparent;color:var(--muted);padding:7px 13px;border-radius:8px;cursor:pointer;font-size:13px;transition:.15s}
 .tab:hover{color:var(--txt);background:#202839}
 .tab.active{color:#fff;background:var(--accent);border-color:var(--accent)}
+/* Group headers: prominent colored chips — larger font + letter badge, clearly above the tabs */
+.tab-group{
+  --gc:var(--muted); --gb:transparent; --gd:transparent;
+  display:inline-flex;align-items:center;gap:7px;
+  font-size:14.5px;font-weight:800;letter-spacing:.4px;line-height:1.2;
+  color:var(--gc);background:var(--gb);
+  border:1px solid var(--gd);border-radius:9px;
+  padding:5px 12px 5px 5px;margin-left:14px;white-space:nowrap;
+}
+.tab-group b{
+  display:inline-flex;align-items:center;justify-content:center;
+  width:22px;height:22px;border-radius:6px;
+  background:var(--gc);color:#0f1420;font-size:12.5px;font-weight:900;
+}
+.tabs .tab-group:first-child{margin-left:0}
+/* Per-group accent: text/badge color, chip background+border, tab left border */
+.group-a.tab-group{--gc:#5b8cff;--gb:rgba(91,140,255,.14);--gd:rgba(91,140,255,.5)}
+.group-b.tab-group{--gc:#37d6a0;--gb:rgba(55,214,160,.14);--gd:rgba(55,214,160,.5)}
+.group-c.tab-group{--gc:#ffb84d;--gb:rgba(255,184,77,.14);--gd:rgba(255,184,77,.5)}
+.group-d.tab-group{--gc:#c792ea;--gb:rgba(199,146,234,.14);--gd:rgba(199,146,234,.5)}
+.group-e.tab-group{--gc:#8b97ad;--gb:rgba(139,151,173,.14);--gd:rgba(139,151,173,.5)}
+.tab.group-a:not(.active){border-left-color:#5b8cff}
+.tab.group-b:not(.active){border-left-color:#37d6a0}
+.tab.group-c:not(.active){border-left-color:#ffb84d}
+.tab.group-d:not(.active){border-left-color:#c792ea}
+.tab.group-e:not(.active){border-left-color:#8b97ad}
+/* Active tab keeps solid accent background; group still identifiable by its header */
+.tab-legacy{opacity:.55}
+.tab-legacy:hover{opacity:1}
 main{max-width:1080px;margin:22px auto;padding:0 18px 80px}
 .panel{display:none}
 .panel.active{display:block}

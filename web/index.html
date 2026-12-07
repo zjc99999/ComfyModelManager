@@ -16,21 +16,30 @@
     </div>
   </div>
   <nav class="tabs" id="tabs">
-    <button class="tab" data-tab="setup">⓪ 初始化</button>
-    <button class="tab active" data-tab="scan">① 体检</button>
-    <button class="tab" data-tab="plan">② 规划</button>
-    <button class="tab" data-tab="execute">③ 执行</button>
-    <button class="tab" data-tab="configure">④ 配置</button>
-    <button class="tab" data-tab="verify">⑤ 验证</button>
-    <button class="tab" data-tab="rollback">⑥ 回滚</button>
-    <button class="tab" data-tab="hotcold">⑦ 热冷调优</button>
-    <button class="tab" data-tab="snapshot">⑧ 节点快照</button>
-    <button class="tab" data-tab="logs">⑨ 查看日志</button>
-    <button class="tab" data-tab="status">⑩ 迁移状态</button>
-    <button class="tab" data-tab="launcher">⑪ 总启动器</button>
-    <button class="tab" data-tab="nodes">⑫ 节点注册表</button>
-    <button class="tab" data-tab="workflow-lib">⑬ 工作流库</button>
-    <button class="tab" data-tab="ssd-pool">⑭ SSD 共享池</button>
+    <span class="tab-group group-a"><b>A</b> 全局</span>
+    <button class="tab group-a" data-tab="setup">A1 初始化</button>
+    <button class="tab group-a" data-tab="logs">A2 查看日志</button>
+
+    <span class="tab-group group-b"><b>B</b> 模型迁移（v1.0 流水线）</span>
+    <button class="tab group-b active" data-tab="scan">B1 体检</button>
+    <button class="tab group-b" data-tab="plan">B2 规划</button>
+    <button class="tab group-b" data-tab="execute">B3 执行</button>
+    <button class="tab group-b" data-tab="configure">B4 配置</button>
+    <button class="tab group-b" data-tab="verify">B5 验证</button>
+    <button class="tab group-b" data-tab="rollback">B6 回滚</button>
+    <button class="tab group-b" data-tab="status">B7 迁移状态</button>
+
+    <span class="tab-group group-c"><b>C</b> 模型分层</span>
+    <button class="tab group-c" data-tab="hotcold">C1 热冷调优</button>
+    <button class="tab group-c" data-tab="ssd-pool">C2 SSD 共享池</button>
+
+    <span class="tab-group group-d"><b>D</b> 多实例</span>
+    <button class="tab group-d" data-tab="launcher">D1 总启动器</button>
+    <button class="tab group-d" data-tab="nodes">D2 节点注册表</button>
+    <button class="tab group-d" data-tab="workflow-lib">D3 工作流库</button>
+
+    <span class="tab-group group-e"><b>E</b> 旧版</span>
+    <button class="tab group-e tab-legacy" data-tab="snapshot">E1 节点快照（旧）</button>
   </nav>
 </header>
 
@@ -193,8 +202,8 @@
   <!-- ⑧ 节点快照 -->
   <section class="panel" id="panel-snapshot">
     <div class="card">
-      <h2>节点快照</h2>
-      <p class="sub">记录某套 ComfyUI 安装了哪些自定义节点（名称 + git 地址）。节点装乱或冲突时，可对照快照、并把 git 节点拉回最新版本。配合 ComfyUI-Manager 的 snapshot 使用效果更好。</p>
+      <h2>节点快照 <span class="badge warn">旧版功能</span></h2>
+      <p class="sub">记录自定义节点名称 + git 地址，恢复时仅对 git 节点执行 pull（不装缺失节点、不记版本/commit）。<b>节点管理请优先使用「D · 多实例 → D2 节点注册表」</b>——它记录 git 地址 / commit / 依赖、支持冲突检测与跨实例对比。此功能保留仅供历史快照对照。</p>
       <div class="row">
         <label>ComfyUI 根目录</label>
         <input id="snap-root" placeholder="D:\Ai\ComfyUI_windows_portable">
