@@ -2,7 +2,10 @@
 
 可视化工具：把「磁盘体检 → 迁移规划 → 执行迁移 → 共享配置 → 验证 → 回滚 → 热冷调优 → 节点快照」全流程图形化。基于 Python 标准库 + 浏览器，**零第三方依赖**。
 
-**版本 v1.0.0** · 想了解「为什么做 / 设计思想 / 如何实现」请看 [SMART_GUIDE.md](SMART_GUIDE.md)。
+**版本 v1.0.0** · 文档入口：
+- 快速上手 / 日常操作 → [USER_GUIDE.md](USER_GUIDE.md)
+- 设计思想 / 开发过程 / 技术决策 → [DESIGN_AND_DEVELOPMENT.md](DESIGN_AND_DEVELOPMENT.md)、[SMART_GUIDE.md](SMART_GUIDE.md)
+- 多实例架构讨论 → [ARCHITECTURE.md](ARCHITECTURE.md)
 
 ## 启动
 
@@ -23,7 +26,31 @@
 | ⑤ 验证 | 检查链接目标、目录一致性、空间释放 |
 | ⑥ 回滚 | 依据 `manifest.json` 反向迁移、删链接，撤销最近一次迁移 |
 | ⑦ 热冷调优 | **单文件回热**：只把选中的模型复制到本地 `_hot` 文件夹，并自动给 D 端写 yaml，其余模型仍从 E 盘可见；可「撤销回热」还原。自定义目录（yaml 管不到）才整目录复制 |
+| ⓪ 初始化 | 「⓪ 初始化」标签页：一次性配置全部预设——实例父目录（默认 `D:\Ai\00-ComfyUI-Instance`）、克隆源、共享仓库、端口范围、全局下载/API 代理、SSD 共享池目录 / 升温来源仓库 / 容量上限（阶段 4）。保存于 `state/config.json` 的 `setup` 键，新建实例等后续功能都读取这里；改父目录只影响之后新建的实例，不动已建实例 |
 | ⑧ 节点快照 | 独立的「⑧ 节点快照」标签页：导出/恢复 custom_nodes 清单、查看节点明细（配合 ComfyUI-Manager） |
+| ⑫ 节点注册表 | 「⑫ 节点注册表」标签页：扫描各实例 / 资产源 -old 的 custom_nodes，登记 git 地址、版本 / commit、requirements 依赖清单、0.47.0 兼容性验证状态；跨实例对比重复 / 独有节点；贴入依赖清单预判冲突（冲突即"派生新实例"的触发依据）。纯只读，不自动安装升级。**定位**：它是长期的节点资产账本 + 冲突预警器，不是旧节点临时清单——扫描源含 -old 与所有已注册实例，数据存 `state/nodes.json`，-old 删掉后账本与预警照常可用（详见 `ARCHITECTURE.md` §6.2.1） |
+| ⑬ 工作流库 | 「⑬ 工作流库」标签页：扫描各来源（资产源 -old + 已注册实例）的工作流，按场景自动归类（H3视频 / Qwen图像 / TTS语音 / 音乐 / 杂项，可手动改），提取每个工作流引用的模型与节点包依赖、sha256；支持逐工作流快照 / 回滚、按场景打包导出 zip 并导入到目标实例（按场景迁移工作流）。目录存 `state/workflows_lib.json`，快照存 `state/workflow_snapshots/` |
+| ⑭ SSD 共享池 | 「⑭ SSD 共享池」标签页：跨实例热点模型缓存。从 E 仓库按需 `copy2` 升温到 SSD 池（不删 E 源），列出池中模型可卸载；把池挂载到指定实例（yaml 末尾追加 `ssd_pool` 段、排在 shared_repo 之后使 SSD 优先命中），可卸载挂载。空池起步，硬上限 150 GB（「⓪ 初始化」可改）。池目录默认 `D:\AIStore\ComfyModels`，清单存 `state/ssd_pool.json` |
+| ⑨ 查看日志 | 「⑨ 查看日志」标签页：查看全部日志或按任务查看，支持关键词过滤、控制显示行数（500/2000/5000/全部） |
+| ⑩ 迁移状态 | 「⑩ 迁移状态」标签页：只读列出每个顶层目录是否已迁移（junction → 仓库）、目标位置与体积；点目录名看其中文件明细。无需敲命令即可确认某个目录/文件迁没迁 |
+| ⑪ 总启动器 | 「⑪ 总启动器」标签页：统一管理多套实例——按场景新建（克隆 0.47.0，`site-packages` 用 NTFS 硬链接共享，**物理占用约 0.17 GB/实例**，逻辑显示 5.5 GB 但不重复占盘），实例创建在「⓪ 初始化」配置的实例父目录下（默认 `<父目录>\ComfyUI-<场景>`，父目录默认 `D:\Ai\00-ComfyUI-Instance`）、端口自动分配（默认 8188–8200，可在初始化改）、启停/PID 状态、代理配置（全局默认 + 每实例覆盖，分下载/API 两类）、**从基准目录升级实例**（先预览变更再执行，自定义节点/模型/工作流保留，替换前备份到 `.upgrade/<时间>`，可回滚）。实例注册表 `state/instances.json`，首启自动登记当前新装为默认实例。基准实例 `inst-default`（8188）启动/重启有二次确认（基准目录不应日常使用） |
+
+### ⑬ 工作流库 ·「操作」列按钮说明
+
+工作流清单每行右侧「操作」列有三个按钮，作用与安全性如下：
+
+| 按钮 | 对应接口 | 做什么 | 是否改动文件 |
+|---|---|---|---|
+| **快照** | `POST /api/workflow-lib/snapshot` | 把该工作流的 JSON **原文件**复制一份到 `state/workflow_snapshots/<工作流ID>/<时间戳>.json`，并在目录里登记一份快照记录（含 sha256）。可反复执行，每次生成带时间戳的新快照，编号从 1 递增。 | **只读源文件**，仅在 `state/` 下新增快照副本，不动原工作流。 |
+| **解析模型** | `POST /api/workflow-lib/resolve-models` | 弹窗让你填一个模型目录绝对路径（默认 `D:\Ai\ComfyUI_windows_portable\ComfyUI\models`）。工具按文件名在该目录（含子目录）里查找此工作流引用的每个模型，结果以提示框显示「命中 X 个 / 缺失 Y 个」，缺失的会列出文件名。用于确认这个工作流搬到新实例后，模型是否齐全。 | **纯只读**，不写任何文件。 |
+| **回滚** | `GET /api/workflow-lib/snapshots?id=` + `POST /api/workflow-lib/restore` | 先列出该工作流已有的全部快照（序号 + 时间 + sha256），输入序号后，把所选快照**覆盖写回工作流的原始路径**，并更新目录里的 sha256。 | ⚠ **会覆盖原工作流文件**（写回 `path` 指向的源文件）。执行前务必确认选对了快照。 |
+
+补充要点：
+
+- **顺序建议**：想保留还原点，先点「快照」，以后才能「回滚」到这一份。**没有任何快照时点「回滚」会提示「该工作流还没有快照」**，不会执行。
+- **场景下拉框**（「场景」列，不在操作列）：切换后把该工作流归类到 H3视频 / Qwen图像 / TTS语音 / 音乐 / 杂项，仅改 `state/workflows_lib.json` 里的标记（`scene_override=true`），不动原文件；「按场景打包导出」用的就是这个归类。
+- **快照与回滚都限定在这一条工作流**：按工作流 ID 隔离，不会波及其他工作流。快照文件存在 `state/workflow_snapshots/`，即使原工作流从磁盘删除，快照副本仍在（但「回滚」需要源文件路径仍存在才能写回）。
+- 清单里的「模型依赖 N 个 / 节点包 M 个」是扫描时从 JSON 静态提取的引用，**可能包含运行时下拉选择、API 传参这类 JSON 里没写死的文件名**；「解析模型」是拿这份清单去实际目录核对，两者结合使用。
 
 ## 安全设计
 
@@ -73,6 +100,23 @@ ComfyModelManager/
 4. ③ 执行：保留文件复制到 `models/_workflow_keep/<类别>/`（物理留在 SSD，不经过联接），其余模型迁入仓库，原路径建联接 + D 端 yaml 让两类模型都可见。
 
 > 局限：运行时下拉框动态选择、或 API 传参的模型中，JSON 里没写死文件名的解析不到，界面会列出"未找到的模型引用"供核对；这类需手动保留。
+
+### ⚠ 已知问题：已迁移的「预留模型」当前仍从 E 盘加载，而非 SSD 副本
+
+**现象**：工作流保留模式执行后，保留文件确实复制到了 SSD 的 `models/_workflow_keep/<类别>/`，D 端 yaml 也写了 `workflow_keep` 段；但对**已经迁移完成**的那一批，ComfyUI 实际加载的还是 E 盘联接里的那一份，SSD 副本并未被使用。下拉列表也不会出现两个重复条目。
+
+**原因**（ComfyUI 侧加载顺序，非本工具 bug）：
+
+1. `folder_paths.py` 先把 `models/loras`、`models/vae`、`models/diffusion_models`、`models/checkpoints`、`models/text_encoders` 等注册为**默认搜索根**，且排在列表前面。迁移后这些目录已变成指向 `E:\AIStore\ComfyModels\...` 的联接，所以默认根实际落在 E 盘。
+2. D 端 yaml 的 `workflow_keep` 段是通过 `utils/extra_config.py` 的 `add_model_folder_path(..., is_default=False)` 注册的，被 **append 到搜索列表末尾**。
+3. `get_full_path()` 按列表顺序返回**第一个命中**的路径（`folder_paths.py` 的 `get_full_path` / `recursive_search`）。于是同一文件名先在 E 盘默认根命中，`_workflow_keep`（SSD）那份永远轮不到。
+4. 下拉去重：`get_filename_list_` 用 `set()` 按相对文件名去重，所以同名条目只显示一个（无害）。
+
+> 例外：`LLM` 类别在 ComfyUI 里没有默认搜索根，只由 yaml 创建，因此 `_workflow_keep/LLM` 下的 3 个 `.gguf` 确实是走 SSD 加载的。
+
+**手动处理（用户自行操作，无需改工具）**：把 `D:\Ai\ComfyUI_windows_portable\ComfyUI\extra_model_paths.yaml` 里 `workflow_keep` 段的 `is_default: false` 改成 `is_default: true`，`add_model_folder_path` 会把它 `insert(0)` 提到搜索列表最前，那批预留模型随即改为从 SSD 副本加载。**重启 ComfyUI 生效**；E 盘同名文件保留不动，只是不再被加载。
+
+**工具侧修复（仅对将来重跑生效）**：`migrate_keep()` 现在用 `robocopy /XF` 把预留文件从 E 仓库排除，它们只存在于 SSD 的 `_workflow_keep`，默认（E 盘）路径找不到，自然回落到 SSD 副本——届时无需再改 yaml。本次已迁移的数据不自动回填，由使用者按上述手动方式处理。
 
 ## 注意
 

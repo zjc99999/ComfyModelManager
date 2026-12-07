@@ -16,6 +16,7 @@
     </div>
   </div>
   <nav class="tabs" id="tabs">
+    <button class="tab" data-tab="setup">⓪ 初始化</button>
     <button class="tab active" data-tab="scan">① 体检</button>
     <button class="tab" data-tab="plan">② 规划</button>
     <button class="tab" data-tab="execute">③ 执行</button>
@@ -24,10 +25,44 @@
     <button class="tab" data-tab="rollback">⑥ 回滚</button>
     <button class="tab" data-tab="hotcold">⑦ 热冷调优</button>
     <button class="tab" data-tab="snapshot">⑧ 节点快照</button>
+    <button class="tab" data-tab="logs">⑨ 查看日志</button>
+    <button class="tab" data-tab="status">⑩ 迁移状态</button>
+    <button class="tab" data-tab="launcher">⑪ 总启动器</button>
+    <button class="tab" data-tab="nodes">⑫ 节点注册表</button>
+    <button class="tab" data-tab="workflow-lib">⑬ 工作流库</button>
+    <button class="tab" data-tab="ssd-pool">⑭ SSD 共享池</button>
   </nav>
 </header>
 
 <main>
+  <!-- ⓪ 初始化 -->
+  <section class="panel" id="panel-setup">
+    <div class="card">
+      <h2>初始化配置</h2>
+      <p class="sub">在此一次性配置目录与默认值，后续功能（新建实例、代理、端口、共享仓库）都会读取这里的设置。保存于 <code>state/config.json</code>。</p>
+      <div class="row"><label>实例父目录</label><input id="setup-parent" placeholder="D:\Ai\00-ComfyUI-Instance"></div>
+      <div class="row"><label>克隆源（干净 0.47.0 portable）</label><input id="setup-clone" placeholder="D:\Ai\ComfyUI_windows_portable"></div>
+      <div class="row"><label>共享模型仓库</label><input id="setup-repo" placeholder="E:\AIStore\ComfyModels"></div>
+      <div class="row">
+        <label>端口范围</label>
+        <input id="setup-port-start" type="number" placeholder="8188" style="width:90px">
+        <span>—</span>
+        <input id="setup-port-end" type="number" placeholder="8200" style="width:90px">
+      </div>
+      <div class="row"><label>全局下载代理</label><input id="setup-dl" placeholder="http://127.0.0.1:3067"></div>
+      <div class="row"><label>全局 API 代理</label><input id="setup-api" placeholder="留空表示不使用"></div>
+      <div class="row"><label>SSD 共享池目录</label><input id="setup-ssd-pool" placeholder="D:\AIStore\ComfyModels"></div>
+      <div class="row"><label>SSD 升温来源仓库</label><input id="setup-ssd-repo" placeholder="留空 = 用共享模型仓库（E 盘）"></div>
+      <div class="row"><label>SSD 池容量上限 (GB)</label><input id="setup-ssd-limit" type="number" placeholder="150" style="width:110px"></div>
+      <div class="row">
+        <button class="btn primary" onclick="saveSetup()">保存配置</button>
+        <button class="btn" onclick="loadSetup()">读取当前配置</button>
+      </div>
+      <div id="setup-result" class="notice"></div>
+      <div class="tip">新实例将创建在「实例父目录 \ ComfyUI-&lt;场景&gt;」。修改父目录不影响已建实例，仅影响之后新建的实例。SSD 共享池为跨实例热点缓存，空池起步、容量硬上限，详见「⑭ SSD 共享池」。</div>
+    </div>
+  </section>
+
   <!-- ① 体检 -->
   <section class="panel active" id="panel-scan">
     <div class="card">
@@ -170,6 +205,203 @@
       <div id="snap-list"></div>
     </div>
   </section>
+
+  <!-- ⑨ 查看日志 -->
+  <section class="panel" id="panel-logs">
+    <div class="card">
+      <h2>查看日志</h2>
+      <p class="sub">查看工具运行日志。可看全部日志，或按任务筛选；支持关键词过滤与显示行数控制。</p>
+      <div class="row">
+        <label>日志来源</label>
+        <select id="log-job" onchange="loadLogs()">
+          <option value="">全部日志（app.log）</option>
+        </select>
+        <button class="btn" onclick="loadLogs()">刷新</button>
+      </div>
+      <div class="row">
+        <label>关键词过滤</label>
+        <input id="log-q" placeholder="输入关键词，回车过滤" onkeydown="if(event.key==='Enter')loadLogs()">
+        <label style="width:auto;flex:0 0 auto">显示行数</label>
+        <select id="log-tail" onchange="loadLogs()">
+          <option value="500">最近 500 行</option>
+          <option value="2000" selected>最近 2000 行</option>
+          <option value="5000">最近 5000 行</option>
+          <option value="0">全部</option>
+        </select>
+      </div>
+      <div id="log-meta" class="notice"></div>
+      <div class="log-viewer" id="log-viewer">加载中…</div>
+      <div class="tip">提示：任务日志按任务分别存放；「全部日志」包含 HTTP 请求、robocopy 逐文件记录与所有任务事件。日志以最新内容在底部显示。</div>
+    </div>
+  </section>
+
+  <!-- ⑩ 迁移状态 -->
+  <section class="panel" id="panel-status">
+    <div class="card">
+      <h2>迁移状态一览</h2>
+      <p class="sub">只读查看每个顶层目录是否已迁移（junction → 仓库）、目标位置与体积。点目录名查看其中的文件明细。</p>
+      <div class="row"><label>源 models 目录</label><input id="st-src" placeholder="D:\...\ComfyUI\models"></div>
+      <div class="row"><label>共享仓库</label><input id="st-repo" placeholder="E:\AIStore\ComfyModels"></div>
+      <button class="btn primary" onclick="loadStatus()">刷新状态</button>
+      <div id="st-summary" class="notice">加载中…</div>
+      <div id="st-table"></div>
+      <div id="st-detail"></div>
+    </div>
+  </section>
+
+  <!-- ⑪ 总启动器 -->
+  <section class="panel" id="panel-launcher">
+    <div class="card">
+      <h2>总启动器</h2>
+      <p class="sub">统一管理多套 ComfyUI 实例：新建实例、端口分配、启停、代理。实例路径由「⓪ 初始化」中的实例父目录决定（<code>&lt;父目录&gt;\ComfyUI-&lt;场景&gt;</code>），统一 0.47.0，共享 E 盘模型仓库。</p>
+      <div class="row">
+        <button class="btn primary" onclick="loadInstances()">刷新实例</button>
+        <button class="btn" onclick="loadProxyDefaults()">读取代理默认</button>
+      </div>
+      <div id="inst-summary" class="notice">加载中…</div>
+      <div id="inst-table"></div>
+    </div>
+
+    <div class="card">
+      <h3>新建实例</h3>
+      <p class="sub">从干净的 0.47.0 portable 克隆，自动生成 yaml（挂 E 全量仓库）与多端口启动脚本。约 5.5 GB / 实例，克隆可能需要几十秒。</p>
+      <div class="row"><label>场景名</label><input id="ni-scene" placeholder="H3视频（字母/数字/中文/短横/下划线）"></div>
+      <div class="row">
+        <label>端口（留空自动分配 8188–8200）</label>
+        <input id="ni-port" type="number" placeholder="自动">
+        <label style="width:auto;flex:0 0 auto">共享仓库</label>
+        <input id="ni-repo" value="E:\AIStore\ComfyModels">
+      </div>
+      <div class="row"><button class="btn danger" onclick="doCreateInstance()">确认新建（克隆 5.5GB）</button></div>
+    </div>
+
+    <div class="card">
+      <h3>从基准目录升级实例</h3>
+      <p class="sub">升级基准目录（clone_source）后，把其 ComfyUI <b>核心文件</b>同步到选定实例。自定义节点、模型、user/input/output、工作流与 yaml 一律保留不动；替换前自动备份到实例的 <code>.upgrade/&lt;时间&gt;</code>，可回滚。需先停止该实例。</p>
+      <div class="row">
+        <label>选择实例</label>
+        <select id="up-instance"></select>
+        <button class="btn" onclick="doPreviewUpgrade()">预览变更</button>
+        <button class="btn danger" onclick="doUpgradeInstance()">执行升级</button>
+      </div>
+      <div id="up-preview" class="notice">选择实例后点「预览变更」查看将同步的核心文件。</div>
+    </div>
+
+    <div class="card">
+      <h3>代理配置（全局默认 + 每实例覆盖）</h3>
+      <p class="sub">下载代理用于 pip / git / HuggingFace；API 代理用于 ComfyUI API / 外部 API 调用。实例未设时用全局默认；两者都会注入进程环境变量，<code>127.0.0.1,localhost</code> 始终直连。</p>
+      <div class="row"><label>全局下载代理</label><input id="px-dl" placeholder="http://127.0.0.1:3067"></div>
+      <div class="row"><label>全局 API 代理</label><input id="px-api" placeholder="留空表示不使用"></div>
+      <div class="row"><button class="btn primary" onclick="saveProxyDefaults()">保存全局默认</button></div>
+      <div id="px-result" class="notice"></div>
+    </div>
+  </section>
+
+  <!-- ⑫ 节点注册表 -->
+  <section class="panel" id="panel-nodes">
+    <div class="card">
+      <h2>节点注册表</h2>
+      <p class="sub">登记各实例的自定义节点：来源（git 地址）、版本 / commit、依赖清单、是否已验证兼容 0.47.0。跨实例对比重复节点，并在装新节点前预警依赖冲突（冲突是"派生新实例"的触发依据）。全部只读，不自动安装或升级。</p>
+      <div class="row">
+        <label>扫描来源</label>
+        <select id="node-source">
+          <option value="asset-old">资产源 -old（54 个旧节点，待拆解）</option>
+        </select>
+        <button class="btn primary" onclick="doScanNodes()">扫描并登记</button>
+        <button class="btn" onclick="loadNodes()">刷新列表</button>
+      </div>
+      <div id="node-summary" class="notice">加载中…</div>
+      <div id="node-table"></div>
+    </div>
+
+    <div class="card">
+      <h3>依赖冲突预警</h3>
+      <p class="sub">装新节点前，把它的 <code>requirements.txt</code> 内容贴进来，检查是否与已装节点的依赖版本冲突（启发式，只比对精确版本 / 上下界）。</p>
+      <textarea id="node-req" rows="4" placeholder="transformers>=4.46&#10;numpy==2.0.1" style="width:100%;box-sizing:border-box"></textarea>
+      <div class="row" style="margin-top:8px">
+        <label class="chk"><input type="checkbox" id="node-req-asset"> 同时与资产源 -old 的节点比对</label>
+        <button class="btn" onclick="doCheckReq()">检查冲突</button>
+      </div>
+      <div id="node-check-result"></div>
+    </div>
+  </section>
+
+  <!-- ⑬ 工作流库 -->
+  <section class="panel" id="panel-workflow-lib">
+    <div class="card">
+      <h2>工作流库</h2>
+      <p class="sub">归档各来源的工作流，按场景归类，提取模型 / 节点依赖，支持快照回滚与按场景打包导入导出。目录与数据存 <code>state/workflows_lib.json</code>，不改动原始工作流文件（回滚 / 导入除外）。</p>
+      <div class="row">
+        <label>扫描来源</label>
+        <select id="wflib-source">
+          <option value="asset-old">资产源 -old</option>
+        </select>
+        <button class="btn primary" onclick="doScanWfLib()">扫描 / 刷新目录</button>
+        <span id="wflib-meta" class="badge"></span>
+      </div>
+      <div id="wflib-summary" style="margin-top:8px"></div>
+    </div>
+    <div class="card">
+      <h3>工作流清单</h3>
+      <p class="sub">清单可单独筛选来源，只显示该次扫描登记的工作流；切换实例后请重新扫描以刷新其目录。</p>
+      <div class="row" style="margin-bottom:8px">
+        <label>显示来源</label>
+        <select id="wflib-source-filter" onchange="renderWfLib()"><option value="">全部来源</option></select>
+        <label style="width:60px;flex-basis:60px">场景</label>
+        <select id="wflib-filter" onchange="renderWfLib()"><option value="">全部</option></select>
+      </div>
+      <div id="wflib-table"></div>
+    </div>
+    <div class="card">
+      <h3>场景打包导出 / 导入</h3>
+      <p class="sub">把一个场景的全部工作流打成 zip（含 manifest），导入到目标实例即按场景迁移。</p>
+      <div class="row">
+        <label>场景 <select id="wflib-export-scene"></select></label>
+        <button class="btn" onclick="doExportScene()">导出该场景</button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <label>导入 zip 路径 <input id="wflib-import-zip" placeholder="state/workflow_exports/xxx.zip"></label>
+        <label>目标实例 <select id="wflib-import-instance"></select></label>
+        <button class="btn" onclick="doImportBundle()">导入到实例</button>
+      </div>
+      <div id="wflib-io-result"></div>
+    </div>
+  </section>
+
+  <!-- ⑭ SSD 共享池 -->
+  <section class="panel" id="panel-ssd-pool">
+    <div class="card">
+      <h2>SSD 共享池（跨实例热点缓存）</h2>
+      <p class="sub">权威全量在 E 盘仓库不删；按需把热点模型从仓库 <code>copy2</code> 到 SSD 池，任何实例挂载后即可从 SSD 读取。空池起步，硬上限由「⓪ 初始化」配置。</p>
+      <div id="ssd-status" class="notice">读取中…</div>
+      <div class="progress" style="margin:8px 0"><div class="bar" id="ssd-bar"></div></div>
+      <div class="row">
+        <button class="btn primary" onclick="loadSsdPool()">刷新状态</button>
+        <button class="btn" onclick="loadSsdCandidates()">列出可升温模型</button>
+      </div>
+    </div>
+    <div class="card">
+      <h3>挂载到实例</h3>
+      <p class="sub">挂载会在该实例 yaml 末尾追加 <code>ssd_pool</code> 段（排在 shared_repo 之后 → ComfyUI insert(0) 使 SSD 优先命中）。重启实例生效。</p>
+      <div class="row">
+        <label>实例 <select id="ssd-instance"></select></label>
+        <button class="btn primary" onclick="doSsdMount()">挂载 SSD 池</button>
+        <button class="btn" onclick="doSsdUnmount()">卸载挂载</button>
+      </div>
+      <div id="ssd-mount-result"></div>
+    </div>
+    <div class="card">
+      <h3>池中模型（可卸载）</h3>
+      <div id="ssd-promoted"></div>
+    </div>
+    <div class="card">
+      <h3>从仓库升温</h3>
+      <div class="row" style="margin-bottom:8px">
+        <label>类别 <select id="ssd-cat" onchange="loadSsdCandidates()"><option value="">全部</option></select></label>
+      </div>
+      <div id="ssd-candidates"></div>
+    </div>
+  </section>
 </main>
 
 <!-- 全局任务面板：任何页面点击确认后弹出，显示进度与日志 -->
@@ -185,6 +417,16 @@
 </div>
 
 <div id="toast" class="toast"></div>
+<div id="confirm-backdrop" class="confirm-backdrop" style="display:none">
+  <div class="confirm-box">
+    <h3 id="confirm-title">确认操作</h3>
+    <div id="confirm-body" class="confirm-body"></div>
+    <div class="row" style="justify-content:flex-end">
+      <button class="btn" id="confirm-cancel">取消</button>
+      <button class="btn danger" id="confirm-ok">确认</button>
+    </div>
+  </div>
+</div>
 <script src="/app.js"></script>
 </body>
 </html>

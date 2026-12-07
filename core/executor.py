@@ -142,12 +142,22 @@ def migrate(src_models: str, repo: str, dirs: list[str], merge_existing: bool = 
 
 def configure(e_comfy_root: str, repo: str, e_models: str | None = None,
               port: int = 8189, jid: str | None = None) -> dict:
-    """Write E-side extra_model_paths.yaml and junctions for custom dirs."""
+    """Write E-side extra_model_paths.yaml and junctions for custom dirs.
+
+    Portable installs keep models/ and main.py one level below the given root
+    (in a nested 'ComfyUI' dir). Resolve that here, like scanner/snapshot do,
+    so both the yaml location and the models-path check use the effective root.
+    """
     jid = jid or "manual"
-    root = Path(e_comfy_root)
+    root_in = Path(e_comfy_root)
+    root = root_in
+    nested = False
+    if not (root / "models").exists() and (root / "ComfyUI" / "models").exists():
+        root = root / "ComfyUI"
+        nested = True
     models = Path(e_models) if e_models else root / "models"
-    if not root.exists():
-        raise common.SafeError(f"ComfyUI 目录不存在：{root}")
+    if not root_in.exists():
+        raise common.SafeError(f"ComfyUI 目录不存在：{root_in}")
     if not models.exists():
         raise common.SafeError(f"models 目录不存在：{models}")
     lines = [
@@ -193,13 +203,78 @@ def configure(e_comfy_root: str, repo: str, e_models: str | None = None,
     m.setdefault("configs", []).append({"time": common.now_str(), "root": str(root), "yaml": str(yaml_path), "backup": backup})
     common.save_manifest(m)
 
+    # For portable installs, python_embeded lives at the portable root (one
+    # level above the nested ComfyUI dir) and main.py is under ComfyUI\.
+    if nested:
+        launch_root = root.parent          # ...\ComfyUI_windows_portable
+        main_arg = "ComfyUI\\main.py"
+    else:
+        launch_root = root
+        main_arg = "main.py"
     bat = root.parent / f"run-port-{port}.bat"
     if not bat.exists():
         bat.write_text(
-            f"@echo off\ncd /d \"{root}\"\n.\\python_embeded\\python.exe -s main.py --port {port}\npause\n",
+            f"@echo off\ncd /d \"{launch_root}\"\n.\\python_embeded\\python.exe -s {main_arg} --port {port}\npause\n",
             encoding="utf-8",
         )
     return {"yaml": str(yaml_path), "backup": backup, "junctions": linked, "bat": str(bat)}
+
+
+def migration_status(src_models: str, repo: str, dir_name: str | None = None) -> dict:
+    """Read-only view of what has been migrated.
+
+    Without dir_name: one row per top-level dir under src_models, showing
+    whether it is a junction (i.e. migrated), its target, and the repo copy.
+    With dir_name: list the files inside that dir (following the junction to
+    the repo when migrated), with relative paths and sizes.
+
+    This is derived purely from the filesystem + manifest; it never mutates.
+    """
+    src, repo_p = Path(src_models), Path(repo)
+    if not src.exists():
+        raise common.SafeError(f"models 目录不存在：{src}")
+
+    if dir_name:
+        name = str(dir_name)
+        if name in (".", "..", "") or "/" in name or "\\" in name or Path(name).name != name:
+            raise common.SafeError("非法目录名")
+        link = src / name
+        if not link.exists():
+            raise common.SafeError(f"目录不存在：{name}")
+        target = common.read_junction_target(str(link)) if common.is_junction(link) else None
+        files = []
+        for p in link.rglob("*"):
+            try:
+                if p.is_file() and not common.is_junction(p):
+                    n = p.stat().st_size
+                    files.append({"path": p.relative_to(link).as_posix(),
+                                  "bytes": n, "size_gb": round(n / 1024**3, 4)})
+            except OSError:
+                continue
+        files.sort(key=lambda r: r["path"])
+        total = sum(r["bytes"] for r in files)
+        return {"dir": name, "junction": bool(target), "target": target or "",
+                "repo_path": str(repo_p / name), "files": files, "count": len(files),
+                "total_gb": round(total / 1024**3, 3)}
+
+    rows = []
+    for d in sorted(src.iterdir(), key=lambda p: p.name.lower()):
+        if not d.is_dir():
+            continue
+        isj = common.is_junction(d)
+        target = common.read_junction_target(str(d)) if isj else None
+        effective = (repo_p / d.name) if isj else d
+        st = common.dir_stats(effective)
+        rows.append({"dir": d.name, "migrated": isj, "target": target or "",
+                     "in_repo": (repo_p / d.name).exists(),
+                     "size_gb": st["size_gb"], "files": st["files"]})
+    mig = common.load_manifest().get("migrations", [])
+    last = mig[-1] if mig else {}
+    return {"src": str(src), "repo": str(repo_p), "rows": rows,
+            "migrated_count": sum(1 for r in rows if r["migrated"]),
+            "local_count": sum(1 for r in rows if not r["migrated"]),
+            "last_migration": {"time": last.get("time", ""),
+                               "dirs": last.get("dirs", [])}}
 
 
 def verify(src_models: str, repo: str, e_models: str | None = None) -> dict:
@@ -445,9 +520,16 @@ def migrate_keep(src_models: str, repo: str, keep_files: list[dict], keep_dirs: 
     For each affected dir:
       - whole-keep dirs: leave untouched (stay local on SSD)
       - partial dirs: copy kept files into <models>/_workflow_keep/<dir>/ (on
-        SSD, outside the junction), move the dir to repo, junction the original
-        path, then write yaml so the category sees both locations.
+        SSD, outside the junction, preserving nested sub-paths), move the dir to
+        repo with robocopy /XF excluding those kept files so they are NOT
+        duplicated on HDD, junction the original path, then write yaml so the
+        category sees both locations.
       - other dirs: normal move + junction.
+
+    Note: reserved files are copied to SSD *before* the move, and their source
+    originals are deleted only after the SSD copy is verified to exist.
+    This avoids the old "move everything then copy back" double I/O and the
+    ~92 GB of redundant copies that left on the HDD repo.
     """
     jid = jid or "manual"
     src, dst = Path(src_models), Path(repo)
@@ -455,9 +537,13 @@ def migrate_keep(src_models: str, repo: str, keep_files: list[dict], keep_dirs: 
     common.check_path_safety(dst, [common.norm(dst)])
     dst.mkdir(parents=True, exist_ok=True)
     keep_set = {d for d in keep_dirs}
-    kept_by_dir: dict[str, list[str]] = {}
+    # Each kept file: {"name": basename, "rel": path relative to models}.
+    # Keeping `rel` preserves nested sub-folders (e.g. loras/<pack>/x.safetensors)
+    # and lets robocopy /XF exclude exactly the reserved files.
+    kept_by_dir: dict[str, list[dict]] = {}
     for f in keep_files:
-        kept_by_dir.setdefault(f["dir"], []).append(f["name"])
+        rel = f.get("rel") or f["name"]
+        kept_by_dir.setdefault(f["dir"], []).append({"name": f["name"], "rel": rel})
 
     m = common.load_manifest()
     ops = []
@@ -481,41 +567,82 @@ def migrate_keep(src_models: str, repo: str, keep_files: list[dict], keep_dirs: 
         if not s.exists():
             continue
         idx += 1
-        keep_names = kept_by_dir.get(name, [])
+        keep_files_here = kept_by_dir.get(name, [])
         jobs.event(jid, "progress", {"stage": "keep", "dir": name, "index": idx,
-                                     "total": total, "kept": len(keep_names)})
+                                     "total": total, "kept": len(keep_files_here)})
 
-        # 1. copy kept files into top-level <models>/_workflow_keep/<dir>/ on SSD
-        if keep_names:
-            dest_keep = src / KEEP_ROOT / name
-            dest_keep.mkdir(parents=True, exist_ok=True)
-            for kn in keep_names:
-                kf = s / kn
+        # 1. copy kept files into top-level <models>/_workflow_keep/<dir>/ on SSD,
+        #    preserving any nested sub-path from `rel`.
+        kept_done = 0
+        if keep_files_here:
+            import shutil as _sh
+            for k in keep_files_here:
+                rel = k["rel"]
+                # rel is relative to models root and starts with "<dir>/..."
+                kf = src / rel
+                if not (kf.exists() and kf.is_file()):
+                    kf = s / k["name"]  # fallback: flat layout / legacy plans
+                    target_rel = Path(k["name"])
+                else:
+                    parts = Path(rel).parts
+                    target_rel = Path(*parts[1:]) if len(parts) > 1 else Path(k["name"])
                 if kf.exists() and kf.is_file():
-                    import shutil as _sh
-                    _sh.copy2(kf, dest_keep / kn)
+                    dest_file = src / KEEP_ROOT / name / target_rel
+                    dest_file.parent.mkdir(parents=True, exist_ok=True)
+                    _sh.copy2(kf, dest_file)
+                    kept_done += 1
             jobs.event(jid, "progress", {"stage": "file", "dir": name,
-                                         "file": f"(保留 {len(keep_names)} 个到 SSD)",
+                                         "file": f"(保留 {kept_done}/{len(keep_files_here)} 个到 SSD)",
                                          "index": idx, "total_files": total})
 
-        # 2. move the whole dir to repo (kept files also get a copy in repo, fine)
+        # 2. move the dir to repo, EXCLUDING the reserved files so they exist
+        #    only once (on SSD under _workflow_keep), not duplicated on HDD.
         def on_file(path, size, _d=name):
             jobs.event(jid, "progress", {"stage": "file", "dir": _d,
                                          "file": Path(path).name, "size": size,
                                          "index": idx, "total_files": total})
 
-        rc, _ = common.robocopy(str(s), str(t), True, jid, on_file=on_file)
+        # /XF takes file names (not paths); robocopy applies them recursively.
+        exclude_names = sorted({k["name"] for k in keep_files_here})
+        extra = ["/XF", *exclude_names] if exclude_names else None
+        rc, _ = common.robocopy(str(s), str(t), True, jid, extra=extra, on_file=on_file)
         if rc >= 8:
             raise common.SafeError(f"迁移失败：{name} (rc={rc})")
+
+        # Map of kept-file relative path (within this dir) -> path of its
+        # verified copy under _workflow_keep, so we can safely drop the original.
+        kept_rel_to_copy: dict[str, Path] = {}
+        for k in keep_files_here:
+            rel = k["rel"]
+            parts = Path(rel).parts
+            within = Path(*parts[1:]) if len(parts) > 1 else Path(k["name"])
+            copy = src / KEEP_ROOT / name / within
+            if copy.exists() and copy.is_file():
+                kept_rel_to_copy[within.as_posix()] = copy
+
         if s.exists():
-            for f in list(s.iterdir()):
-                if f.is_file():
-                    c = t / f.name
-                    if c.exists():
-                        fs, cs = f.stat(), c.stat()
-                        if fs.st_size == cs.st_size and abs(fs.st_mtime - cs.st_mtime) < 2:
-                            f.unlink()
-            leftovers = list(s.iterdir())
+            # Walk bottom-up: verified copies first, then moved originals.
+            for f in sorted(s.rglob("*"), key=lambda p: len(p.parts), reverse=True):
+                if not f.is_file():
+                    continue
+                within = f.relative_to(s).as_posix()
+                if within in kept_rel_to_copy:
+                    # Reserved file: its SSD copy is verified — drop the source.
+                    f.unlink()
+                    continue
+                c = t / within
+                if c.exists():
+                    fs, cs = f.stat(), c.stat()
+                    if fs.st_size == cs.st_size and abs(fs.st_mtime - cs.st_mtime) < 2:
+                        f.unlink()
+            # Remove now-empty sub-folders, then the dir itself.
+            for d in sorted((p for p in s.rglob("*") if p.is_dir()),
+                            key=lambda p: len(p.parts), reverse=True):
+                try:
+                    d.rmdir()
+                except OSError:
+                    pass
+            leftovers = list(s.rglob("*"))
             if leftovers:
                 raise common.SafeError(f"{s} 仍有 {len(leftovers)} 个未迁移项，需人工检查")
             try:
@@ -532,9 +659,9 @@ def migrate_keep(src_models: str, repo: str, keep_files: list[dict], keep_dirs: 
 
     # write yaml 'workflow_keep' section for kept files
     keep_entries = []
-    for d, names in kept_by_dir.items():
-        for n in names:
-            keep_entries.append({"dir": d, "file": n})
+    for d, files_here in kept_by_dir.items():
+        for k in files_here:
+            keep_entries.append({"dir": d, "file": k["name"], "rel": k["rel"]})
     yaml_path = _sync_keep_yaml(src, keep_entries)
 
     m.setdefault("ops", []).extend(ops)

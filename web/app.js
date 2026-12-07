@@ -5,6 +5,7 @@ let currentKeep = null;
 let planMode = 'manual';
 let activeJob = null;
 let jobTimer = null;
+let jobOnDone = null;
 
 function toast(msg, err=false){
   const t = $('toast');
@@ -34,10 +35,13 @@ function prefill(){
   set('cfg-repo','E:\\AIStore\\ComfyModels');
   set('verify-src','D:\\Ai\\ComfyUI_windows_portable\\ComfyUI\\models');
   set('verify-repo','E:\\AIStore\\ComfyModels');
+  set('st-src','D:\\Ai\\ComfyUI_windows_portable\\ComfyUI\\models');
+  set('st-repo','E:\\AIStore\\ComfyModels');
   set('hc-src','D:\\Ai\\ComfyUI_windows_portable\\ComfyUI\\models');
   set('hc-repo','E:\\AIStore\\ComfyModels');
   set('snap-root','D:\\Ai\\ComfyUI_windows_portable');
   set('wf-root','D:\\Ai\\ComfyUI_windows_portable');
+  loadSetup();
 }
 
 $('tabs').addEventListener('click', e=>{
@@ -51,7 +55,53 @@ $('tabs').addEventListener('click', e=>{
   if(b.dataset.tab==='scan') loadQuickPaths();
   if(b.dataset.tab==='hotcold'){ if($('hc-repo').value&&$('hc-dir').value) loadHotFiles(); loadHotList(); }
   if(b.dataset.tab==='snapshot') loadSnapshots();
+  if(b.dataset.tab==='logs') loadLogs(true);
+  if(b.dataset.tab==='status') loadStatus();
+  if(b.dataset.tab==='launcher'){ loadInstances(); loadProxyDefaults(); }
+  if(b.dataset.tab==='setup') loadSetup();
+  if(b.dataset.tab==='nodes') loadNodes();
+  if(b.dataset.tab==='workflow-lib') loadWfLib();
+  if(b.dataset.tab==='ssd-pool') loadSsdPool();
 });
+
+// ---------- ⓪ 初始化 ----------
+async function loadSetup(){
+  try{
+    const d = await api('/api/setup');
+    const s = d.setup || {};
+    $('setup-parent').value = s.instance_parent || '';
+    $('setup-clone').value = s.clone_source || '';
+    $('setup-repo').value = s.shared_repo || '';
+    $('setup-port-start').value = s.port_start || '';
+    $('setup-port-end').value = s.port_end || '';
+    $('setup-dl').value = s.download_proxy || '';
+    $('setup-api').value = s.api_proxy || '';
+    if($('setup-ssd-pool')) $('setup-ssd-pool').value = s.ssd_pool || '';
+    if($('setup-ssd-repo')) $('setup-ssd-repo').value = s.ssd_repo || '';
+    if($('setup-ssd-limit')) $('setup-ssd-limit').value = s.ssd_pool_limit_gb || 150;
+    $('setup-result').textContent = '已读取当前配置。';
+  }catch(e){ $('setup-result').textContent = '读取失败：'+e.message; }
+}
+
+async function saveSetup(){
+  const body = {
+    instance_parent: $('setup-parent').value.trim(),
+    clone_source: $('setup-clone').value.trim(),
+    shared_repo: $('setup-repo').value.trim(),
+    port_start: $('setup-port-start').value.trim(),
+    port_end: $('setup-port-end').value.trim(),
+    download_proxy: $('setup-dl').value.trim(),
+    api_proxy: $('setup-api').value.trim(),
+    ssd_pool: $('setup-ssd-pool') ? $('setup-ssd-pool').value.trim() : '',
+    ssd_repo: $('setup-ssd-repo') ? $('setup-ssd-repo').value.trim() : '',
+    ssd_pool_limit_gb: $('setup-ssd-limit') ? $('setup-ssd-limit').value.trim() : '',
+  };
+  try{
+    const d = await api('/api/setup', body);
+    $('setup-result').textContent = '已保存。新实例将创建在 '+d.setup.instance_parent+'\\ComfyUI-<场景>';
+    toast('初始化配置已保存');
+  }catch(e){ $('setup-result').textContent = '保存失败：'+e.message; toast(e.message, true); }
+}
 
 // ---------- config / quick paths ----------
 async function loadQuickPaths(){
@@ -253,8 +303,9 @@ function showFloatingJob(){
 }
 function hideFloatingJob(){ $('floating-job').classList.remove('show'); }
 
-function startJob(jid){
+function startJob(jid, onDone){
   activeJob=jid;
+  jobOnDone = typeof onDone==='function' ? onDone : null;
   showFloatingJob();
   $('fj-log').innerHTML='';
   $('fj-bar').style.width='0%';
@@ -282,11 +333,13 @@ function startJob(jid){
           setJobStatus('done','已完成');
           $('fj-pct').textContent='✓ 完成';
           toast('任务完成');
+          if(jobOnDone){ try{ jobOnDone(st.job); }catch(e){} jobOnDone=null; }
           setTimeout(hideFloatingJob, 6000);
         }
       }
       if(st.job?.status==='error'){
         clearInterval(jobTimer); setJobStatus('error','失败'); toast('任务失败',true);
+        if(jobOnDone){ jobOnDone=null; }
         setTimeout(hideFloatingJob, 8000);
       }
       if(d.done && !st.job) clearInterval(jobTimer);
@@ -521,6 +574,519 @@ async function restoreSnap(i){
   if(!confirm('确认恢复该快照？（对已有 git 节点执行 git pull，缺失节点会在报告中列出）')) return;
   if(!confirm('再次确认：真的恢复吗？')) return;
   try{ const d=await api('/api/snapshot/restore',{index:i}); toast('恢复完成，详见报告'); alert(d.result.report.join('\n')); }
+  catch(e){ toast(e.message,true); }
+}
+
+// ---------- ⑨ 查看日志 ----------
+async function loadLogJobs(){
+  try{
+    const d = await api('/api/jobs');
+    const sel = $('log-job');
+    const cur = sel.value;
+    sel.innerHTML = '<option value="">全部日志（app.log）</option>';
+    (d.jobs||[]).forEach(j=>{
+      const opt = document.createElement('option');
+      opt.value = j.id;
+      const label = (j.kind||'任务')+' · '+(j.updated||'')+(j.status?' ['+j.status+']':'');
+      opt.textContent = label+' — '+j.id;
+      sel.appendChild(opt);
+    });
+    sel.value = cur || '';
+    logJobsLoaded = true;
+  }catch(e){ /* leave the default option */ }
+}
+async function loadLogs(refreshJobs){
+  try{
+    if(refreshJobs) await loadLogJobs();
+    const job = $('log-job').value.trim();
+    const q = $('log-q').value.trim();
+    const tail = $('log-tail').value;
+    let url = '/api/logs?tail='+encodeURIComponent(tail);
+    if(job) url += '&job='+encodeURIComponent(job);
+    if(q) url += '&q='+encodeURIComponent(q);
+    const d = await api(url);
+    const box = $('log-viewer');
+    if(!d.lines.length){
+      box.innerHTML = '<span class="empty">（无匹配日志行）</span>';
+    } else {
+      box.innerHTML = d.lines.map(ln=>{
+        const div = document.createElement('span');
+        div.className = 'ln';
+        div.textContent = ln;
+        return div.outerHTML;
+      }).join('');
+    }
+    const scope = job ? '任务 '+esc(job) : '全部日志';
+    let meta = scope+'：' + (q ? ('匹配 '+d.matched+' / '+d.total+' 行') : ('共 '+d.total+' 行'));
+    if(d.truncated) meta += ' · 仅显示末尾 '+d.lines.length+' 行';
+    $('log-meta').textContent = meta;
+    box.scrollTop = box.scrollHeight;
+  }catch(e){ toast(e.message,true); }
+}
+
+// ---------- ⑩ 迁移状态 ----------
+async function loadStatus(){
+  const src=$('st-src').value.trim(), repo=$('st-repo').value.trim();
+  if(!src||!repo) return toast('请填源 models 目录与仓库',true);
+  try{
+    const d=await api('/api/migration-status',{src,repo});
+    const r=d.result;
+    let sum='<span class="badge ok">已迁移 '+r.migrated_count+'</span> · ';
+    sum+='<span class="badge warn">本地实体 '+r.local_count+'</span> · 顶层目录共 '+r.rows.length+' 个';
+    if(r.last_migration && r.last_migration.time){
+      sum+='<br>最近迁移：'+esc(r.last_migration.time)+'（'+(r.last_migration.dirs||[]).length+' 个目录）';
+    }
+    $('st-summary').innerHTML=sum;
+    let h='<table><thead><tr><th>目录</th><th>状态</th><th>目标 / 位置</th><th class="num">体积 GB</th><th class="num">文件数</th></tr></thead><tbody>';
+    for(const row of r.rows){
+      const badge=row.migrated
+        ? '<span class="badge ok">已迁移</span>'
+        : '<span class="badge warn">本地实体</span>';
+      const loc=esc(row.target || (row.in_repo?'(仓库有副本，但本目录为实体)':'本地'));
+      h+='<tr><td><a href="javascript:;" onclick="loadStatusDetail(\''+encodeURIComponent(row.dir)+'\')">'+esc(row.dir)+'</a></td>'
+        +'<td>'+badge+'</td><td>'+loc+'</td><td class="num">'+row.size_gb+'</td><td class="num">'+row.files+'</td></tr>';
+    }
+    h+='</tbody></table>';
+    $('st-table').innerHTML=h;
+    $('st-detail').innerHTML='';
+  }catch(e){ toast(e.message,true); }
+}
+
+async function loadStatusDetail(dirEnc){
+  const src=$('st-src').value.trim(), repo=$('st-repo').value.trim();
+  const dir=decodeURIComponent(dirEnc);
+  try{
+    const d=await api('/api/migration-status',{src,repo,dir});
+    const r=d.result;
+    let h='<div class="notice ok">目录 <b>'+esc(r.dir)+'</b> · '
+      +(r.junction?('已迁移 → '+esc(r.target)):'本地实体')+' · '
+      +r.count+' 个文件 · 共 '+r.total_gb+' GB</div>';
+    if(r.count){
+      h+='<table><thead><tr><th>文件（相对路径）</th><th class="num">大小 GB</th></tr></thead><tbody>';
+      const shown=r.files.slice(0,300);
+      for(const f of shown) h+='<tr><td>'+esc(f.path)+'</td><td class="num">'+f.size_gb+'</td></tr>';
+      h+='</tbody></table>';
+      if(r.count>shown.length) h+='<div class="tip">仅显示前 '+shown.length+' 个文件，共 '+r.count+' 个。</div>';
+    }else{
+      h+='<div class="notice">该目录下没有文件。</div>';
+    }
+    $('st-detail').innerHTML=h;
+    $('st-detail').scrollIntoView({behavior:'smooth',block:'nearest'});
+  }catch(e){ toast(e.message,true); }
+}
+
+// ---------- ⑪ 总启动器 ----------
+function proxyLine(ep){
+  const dl = ep.download_proxy
+    ? esc(ep.download_proxy)+' <span class="badge '+(ep.download_proxy_source==='instance'?'warn':'ok')+'">'+(ep.download_proxy_source==='instance'?'实例覆盖':'全局')+'</span>'
+    : '<span class="badge warn">未设</span>';
+  const api = ep.api_proxy
+    ? esc(ep.api_proxy)+' <span class="badge '+(ep.api_proxy_source==='instance'?'warn':'ok')+'">'+(ep.api_proxy_source==='instance'?'实例覆盖':'全局')+'</span>'
+    : '<span class="badge warn">未设</span>';
+  return '<div style="font-size:12px;line-height:1.7">↓ '+dl+'<br>↗ '+api+'</div>';
+}
+// Promise-based confirmation modal (native confirm() is blocked in some frames).
+function askConfirm(title, bodyHtml){
+  return new Promise(resolve=>{
+    $('confirm-title').textContent=title||'确认操作';
+    $('confirm-body').innerHTML=bodyHtml||'';
+    const bd=$('confirm-backdrop'), ok=$('confirm-ok'), cancel=$('confirm-cancel');
+    bd.style.display='flex';
+    const done=v=>{ bd.style.display='none'; ok.onclick=null; cancel.onclick=null; resolve(v); };
+    ok.onclick=()=>done(true); cancel.onclick=()=>done(false);
+  });
+}
+async function loadInstances(){
+  try{
+    const d = await api('/api/instances');
+    const list = d.instances||[];
+    const running = list.filter(x=>x.running).length;
+    $('inst-summary').innerHTML = '<span class="badge ok">运行中 '+running+'</span> · 共 '+list.length+' 个实例 · 端口从 8188 起自动分配';
+    // Upgrade dropdown: exclude the base/default instance itself.
+    const up=$('up-instance');
+    if(up){
+      const cur=up.value;
+      up.innerHTML=list.filter(x=>x.id!=='inst-default').map(x=>'<option value="'+esc(x.id)+'">'+esc(x.name)+' · '+esc(x.scene||'')+'</option>').join('');
+      if(!up.options.length) up.innerHTML='<option value="">（尚无升级实例，请先新建）</option>';
+      else if([...up.options].some(o=>o.value===cur)) up.value=cur;
+    }
+    if(!list.length){ $('inst-table').innerHTML='<div class="notice">还没有实例，先在下方新建一个。</div>'; return; }
+    let h='<table><thead><tr><th>名称 / 场景</th><th>路径</th><th>端口</th><th>状态</th><th>代理（下载 / API）</th><th>操作</th></tr></thead><tbody>';
+    for(const it of list){
+      const st = it.running
+        ? '<span class="badge ok">运行中 PID '+it.pid+'</span>'
+        : (it.port_open ? '<span class="badge warn">端口被占</span>' : '<span class="badge">已停止</span>');
+      const id = esc(it.id);
+      const isBase = it.id==='inst-default';
+      const label = isBase ? (it.running?'停止基准':'启动基准') : (it.running?'停止':'启动');
+      const ops = it.running
+        ? '<button class="btn" onclick="doStopInstance(\''+id+'\')">停止</button> '
+          +'<button class="btn'+(isBase?' danger':'')+'" onclick="doStartInstance(\''+id+'\',true)">重启</button>'
+        : '<button class="btn'+(isBase?' danger':' primary')+'" onclick="doStartInstance(\''+id+'\')">'+label+'</button>';
+      h+='<tr><td><b>'+esc(it.name)+(isBase?' <span class="badge warn">基准目录·勿日常使用</span>':'')+'</b><br><span style="font-size:12px;color:#889">'+esc(it.scene||'')+'</span></td>'
+        +'<td style="font-size:12px;word-break:break-all">'+esc(it.path)+'</td>'
+        +'<td>'+it.port+'</td><td>'+st+'</td><td>'+proxyLine(it.effective_proxy||{})+'</td>'
+        +'<td>'+ops+' <button class="btn" onclick="doMountRepo(\''+id+'\')">挂载仓库</button> '
+        +'<button class="btn" onclick="doRemoveInstance(\''+id+'\')">移除</button></td></tr>';
+    }
+    h+='</tbody></table>';
+    $('inst-table').innerHTML=h;
+  }catch(e){ toast(e.message,true); }
+}
+async function doCreateInstance(){
+  const scene=$('ni-scene').value.trim();
+  if(!scene) return toast('请填场景名',true);
+  if(!confirm('确认新建实例「'+scene+'」？将克隆 0.47.0 portable（site-packages 走 NTFS 硬链接共享，物理占用约 0.17GB）。')) return;
+  const body={scene};
+  if($('ni-port').value.trim()) body.port=parseInt($('ni-port').value,10);
+  if($('ni-repo').value.trim()) body.repo=$('ni-repo').value.trim();
+  try{
+    const d=await api('/api/instances/create',body);
+    startJob(d.job);
+    setTimeout(loadInstances, 2000);
+  }catch(e){ toast(e.message,true); }
+}
+async function doStartInstance(id, restart){
+  if(id==='inst-default'){
+    const ok=await askConfirm('警告：启动基准目录实例',
+      '<span class="warn">inst-default 指向 ComfyUI 基准目录（clone_source），不应作为日常工作目录。</span><br>'+
+      '基准目录用于克隆/升级新实例；直接启动它可能与实例共用文件、造成混淆。<br><br>'+
+      '若确需启动（例如验证基准版本），请确认端口 8188 未被占用，并避免在其中保存工作流/模型。');
+    if(!ok) return;
+  }
+  try{
+    if(restart){ await api('/api/instances/stop',{id}); await new Promise(r=>setTimeout(r,600)); }
+    const d=await api('/api/instances/start',{id});
+    startJob(d.job, ()=>loadInstances());
+  }catch(e){ toast(e.message,true); }
+}
+async function doStopInstance(id){
+  try{
+    const d=await api('/api/instances/stop',{id});
+    startJob(d.job);
+    setTimeout(loadInstances, 1500);
+  }catch(e){ toast(e.message,true); }
+}
+async function doPreviewUpgrade(){
+  const id=$('up-instance').value;
+  if(!id) return toast('请先选择要升级的实例',true);
+  try{
+    const d=await api('/api/instances/upgrade/preview',{id});
+    const p=d.preview;
+    const changed=p.changed||[];
+    let h='版本：'+(p.before||'未知')+' → <b>'+(p.after||'未知')+'</b><br>';
+    h+='将新增核心项：'+(p.added||[]).join('、')+'<br>';
+    h+='将同步核心项：'+(changed.length?changed.slice(0,40).join('、')+(changed.length>40?' 等 '+changed.length+' 项':''):'无变化')+'<br>';
+    h+='保留不碰：'+(p.preserved||[]).join('、')+'<br>';
+    if(p.removed&&p.removed.length) h+='<span class="warn">基准已移除、将从实例删除的核心项：'+p.removed.join('、')+'</span><br>';
+    h+='<span style="color:#889">这是预览，未改动任何文件。执行前会自动备份到 .upgrade/。</span>';
+    $('up-preview').innerHTML=h;
+  }catch(e){ toast(e.message,true); }
+}
+async function doUpgradeInstance(){
+  const id=$('up-instance').value;
+  if(!id) return toast('请先选择要升级的实例',true);
+  const ok=await askConfirm('确认升级实例',
+    '将用基准目录的 ComfyUI 核心文件升级该实例。<br>自定义节点/模型/工作流/<b>用户数据将保留</b>，替换项会先备份到 <code>.upgrade/</code>。<br><span class="warn">实例须处于停止状态。</span>');
+  if(!ok) return;
+  try{
+    const d=await api('/api/instances/upgrade',{id});
+    startJob(d.job, r=>{
+      const res=r.result||r;
+      if(res.error) return toast(res.error,true);
+      toast('升级完成：'+(res.before||'?')+' → '+(res.after||'?'));
+      $('up-preview').innerHTML='升级完成。备份：<code>'+esc(res.backup||'')+'</code><br>核心变更 '+((res.changed||[]).length)+' 项，新增 '+((res.added||[]).length)+' 项，删除 '+((res.removed||[]).length)+' 项。';
+      loadInstances();
+    });
+  }catch(e){ toast(e.message,true); }
+}
+async function doRemoveInstance(id){
+  if(!confirm('从注册表移除该实例？不会删除实例目录。')) return;
+  try{ await api('/api/instances/remove',{id}); toast('已移除'); loadInstances(); }
+  catch(e){ toast(e.message,true); }
+}
+async function doMountRepo(id){
+  try{
+    const d=await api('/api/instances/mount-repo',{id});
+    startJob(d.job);
+    toast('已提交挂载仓库任务');
+  }catch(e){ toast(e.message,true); }
+}
+async function loadProxyDefaults(){
+  try{
+    const d=await api('/api/instances');
+    const def=d.defaults||{};
+    $('px-dl').value=def.download_proxy||'';
+    $('px-api').value=def.api_proxy||'';
+    $('px-result').textContent='当前全局默认：下载 '+(def.download_proxy||'（未设）')+' · API '+(def.api_proxy||'（未设）');
+  }catch(e){ toast(e.message,true); }
+}
+async function saveProxyDefaults(){
+  try{
+    const d=await api('/api/proxy/defaults',{download_proxy:$('px-dl').value.trim(),api_proxy:$('px-api').value.trim()});
+    $('px-result').textContent='已保存：下载 '+(d.defaults.download_proxy||'（未设）')+' · API '+(d.defaults.api_proxy||'（未设）');
+    toast('代理默认值已保存');
+    loadInstances();
+  }catch(e){ toast(e.message,true); }
+}
+
+// ---------- ⑫ 节点注册表 ----------
+// esc() is defined at line ~165 (shared by launcher / logs panels).
+let nodeData=null;
+async function loadNodes(){
+  try{
+    const d=await api('/api/nodes'); nodeData=d.result||{};
+    const cmp=nodeData.compare||{}, scans=nodeData.last_scan||{};
+    const scanLines=Object.entries(scans).map(([k,v])=>esc(v.label||k)+'：'+v.count+' 个（'+esc(v.time)+'）').join('　·　')||'尚未扫描';
+    $('node-summary').textContent='已登记 '+cmp.total+' 个节点（已装 '+cmp.installed_total+' / 资产源 '+cmp.asset_total+'）　·　最近扫描：'+scanLines;
+    const ns=nodeData.nodes||[];
+    let h='<table><thead><tr><th>节点名</th><th>来源</th><th>版本 / commit</th><th>git 地址</th><th>依赖数</th><th>验证</th><th>操作</th></tr></thead><tbody>';
+    for(const n of ns){
+      const v=[n.version,n.commit].filter(Boolean).join(' / ')||'—';
+      const ok=n.verified===true?'<span class="badge ok">已验证</span>':n.verified===false?'<span class="badge err">不兼容</span>':'<span class="badge">未验证</span>';
+      const src=esc(n.source_label||n.source||'');
+      h+='<tr><td><b>'+esc(n.name)+'</b></td><td>'+src+'</td><td>'+esc(v)+'</td><td style="max-width:260px;word-break:break-all">'+esc(n.git||'本地/未知')+'</td><td>'+(n.requirements||[]).length+'</td><td>'+ok+'</td><td><button class="btn" onclick="doVerifyNode(\''+esc(n.name).replace(/'/g,"\\'")+'\',true)">标兼容</button> <button class="btn" onclick="doVerifyNode(\''+esc(n.name).replace(/'/g,"\\'")+'\',false)">标不兼容</button></td></tr>';
+    }
+    h+='</tbody></table>';
+    $('node-table').innerHTML=h||'<div class="notice">还没有登记节点。点击「扫描并登记」开始。</div>';
+    let ch='';
+    const conflicts=nodeData.conflicts||[];
+    if(conflicts.length){
+      ch='<div class="notice err">发现 '+conflicts.length+' 处依赖冲突：</div><table><thead><tr><th>依赖包</th><th>原因</th><th>节点 A</th><th>节点 B</th></tr></thead><tbody>';
+      for(const c of conflicts) ch+='<tr><td><b>'+esc(c.package)+'</b></td><td>'+esc(c.reason)+'</td><td>'+esc(c.a.who||c.a.node)+' '+esc(c.a.spec)+'</td><td>'+esc(c.b.who||c.b.node)+' '+esc(c.b.spec)+'</td></tr>';
+      ch+='</tbody></table>';
+    } else if(ns.length){ ch='<div class="notice">当前登记的节点间未发现明显依赖冲突。</div>'; }
+    if(!$('node-conflicts')){ const d2=document.createElement('div'); d2.id='node-conflicts'; $('node-table').after(d2); }
+    $('node-conflicts').innerHTML=ch;
+  }catch(e){ toast(e.message,true); }
+}
+async function doScanNodes(){
+  const src=$('node-source').value;
+  let root;
+  if(src==='asset-old') root='D:\\Ai\\ComfyUI_windows_portable-old';
+  else {
+    const found=(nodeData?.instances||[]).find(i=>i.id===src);
+    root=found?.path||'';
+  }
+  if(!root) return toast('找不到该来源的路径',true);
+  if(!confirm('扫描 '+root+' 的 custom_nodes 并登记？只读取元数据，不安装或改动节点。')) return;
+  try{
+    const d=await api('/api/nodes/scan',{root,source:src,label:src==='asset-old'?'资产源 -old':(nodeData?.instances||[]).find(i=>i.id===src)?.name||src});
+    startJob(d.job);
+    setTimeout(loadNodes,2000);
+  }catch(e){ toast(e.message,true); }
+}
+async function doVerifyNode(name,verified){
+  try{ await api('/api/nodes/verify',{name,verified,note:''}); toast(verified?'已标记为兼容 0.47.0':'已标记为不兼容'); loadNodes(); }
+  catch(e){ toast(e.message,true); }
+}
+async function doCheckReq(){
+  const text=$('node-req').value;
+  if(!text.trim()) return toast('请粘贴 requirements 内容',true);
+  try{
+    const d=await api('/api/nodes/check',{requirements:text,include_asset:$('node-req-asset').checked});
+    const r=d.result||{};
+    let h='<div class="notice '+(r.conflicts?.length?'err':'')+'">预判：'+esc(r.verdict)+'（解析 '+r.parsed.length+' 条依赖，冲突 '+r.conflicts.length+' 处）</div>';
+    if(r.conflicts?.length){ h+='<table><thead><tr><th>依赖包</th><th>原因</th><th>对比</th></tr></thead><tbody>';
+      for(const c of r.conflicts) h+='<tr><td>'+esc(c.package)+'</td><td>'+esc(c.reason)+'</td><td>'+esc((c.a.who||c.a.node)+' '+c.a.spec)+' ↔ '+esc((c.b.who||c.b.node)+' '+c.b.spec)+'</td></tr>';
+      h+='</tbody></table>'; }
+    $('node-check-result').innerHTML=h;
+  }catch(e){ toast(e.message,true); }
+}
+
+// ---------- ⑬ 工作流库 ----------
+let wfLibData = null;
+async function loadWfLib(){
+  try{
+    const d = await api('/api/workflow-lib');
+    wfLibData = d.result||{};
+    const wfs = wfLibData.workflows||[];
+    const scenes = wfLibData.scenes||{};
+    $('wflib-meta').textContent = '共 '+wfLibData.total+' 个工作流';
+    let sh='<div class="notice">场景分布：';
+    for(const [s,n] of Object.entries(scenes)) sh+=' <span class="badge">'+esc(s)+' '+n+'</span> ';
+    sh+='</div>';
+    $('wflib-summary').innerHTML=sh;
+    // source dropdown: asset-old + instances
+    const insts=await api('/api/instances');
+    const sel=$('wflib-source');
+    const cur=sel.value||'asset-old';
+    sel.innerHTML='<option value="asset-old">资产源 -old</option>'+
+      (insts.instances||[]).map(i=>'<option value="'+esc(i.id)+'">实例 '+esc(i.name)+'</option>').join('');
+    sel.value=cur;
+    // source filter dropdown ("显示来源") — let the user focus on one scanned source
+    const srcFilter=$('wflib-source-filter'); const srcOld=srcFilter.value||'asset-old';
+    srcFilter.innerHTML='<option value="">全部来源</option>'+
+      '<option value="asset-old">资产源 -old</option>'+
+      (insts.instances||[]).map(i=>'<option value="'+esc(i.id)+'">实例 '+esc(i.name)+'</option>').join('');
+    srcFilter.value=[...srcFilter.options].some(o=>o.value===srcOld)?srcOld:'';
+    // filter + export scene selects
+    const sceneNames=Object.keys(scenes);
+    for(const id of ['wflib-filter','wflib-export-scene']){
+      const s=$(id); const old=s.value;
+      s.innerHTML=(id==='wflib-filter'?'<option value="">全部</option>':'')+
+        sceneNames.map(sn=>'<option value="'+esc(sn)+'">'+esc(sn)+'</option>').join('');
+      if(old && [...s.options].some(o=>o.value===old)) s.value=old;
+    }
+    // import instance select
+    const imp=$('wflib-import-instance'); const impOld=imp.value;
+    imp.innerHTML=(insts.instances||[]).map(i=>'<option value="'+esc(i.id)+'">'+esc(i.name)+'</option>').join('');
+    if(impOld && [...imp.options].some(o=>o.value===impOld)) imp.value=impOld;
+    renderWfLib();
+  }catch(e){ toast(e.message,true); }
+}
+function renderWfLib(){
+  if(!wfLibData) return;
+  const filt=$('wflib-filter').value;
+  const srcF=$('wflib-source-filter') ? $('wflib-source-filter').value : '';
+  let list=wfLibData.workflows||[];
+  if(srcF) list=list.filter(w=>w.source===srcF);
+  if(filt) list=list.filter(w=>w.scene===filt);
+  if(!list.length){ $('wflib-table').innerHTML='<div class="notice">该来源下暂无工作流（若刚切换来源请先重新扫描）。</div>'; return; }
+  let h='<table><thead><tr><th>名称</th><th>场景</th><th>来源</th><th>模型依赖</th><th>节点包</th><th>操作</th></tr></thead><tbody>';
+  for(const w of list){
+    const models=(w.models||[]).length, pkgs=(w.node_packages||[]).length;
+    h+='<tr><td title="'+esc(w.rel)+'">'+esc(w.name)+'</td>'+
+       '<td><select onchange="doSetScene(\''+esc(w.id)+'\',this.value)">'+
+         ['H3视频','Qwen图像','TTS语音','音乐','杂项'].map(sn=>'<option'+(sn===w.scene?' selected':'')+'>'+esc(sn)+'</option>').join('')+
+       '</select></td>'+
+       '<td>'+esc(w.source_label||w.source)+'</td>'+
+       '<td>'+models+' 个'+(w.model_dirs?.length?' / '+w.model_dirs.length+' 目录':'')+'</td>'+
+       '<td>'+pkgs+' 个</td>'+
+       '<td><button class="btn" onclick="doWfSnapshot(\''+esc(w.id)+'\')">快照</button> '+
+           '<button class="btn" onclick="doWfResolve(\''+esc(w.id)+'\')">解析模型</button> '+
+           '<button class="btn" onclick="doWfRestoreDialog(\''+esc(w.id)+'\')">回滚</button></td></tr>';
+  }
+  h+='</tbody></table>';
+  $('wflib-table').innerHTML=h;
+}
+async function doScanWfLib(){
+  const src=$('wflib-source').value;
+  let root, label;
+  if(src==='asset-old'){ root='D:\\Ai\\ComfyUI_windows_portable-old'; label='资产源 -old'; }
+  else { const inst=(await api('/api/instances')).instances.find(i=>i.id===src); root=inst?.path||''; label=inst?.name||src; }
+  if(!root) return toast('找不到该来源路径',true);
+  if(!confirm('扫描 '+root+' 的工作流并登记到目录？只读取，不改动原文件。')) return;
+  try{
+    const d=await api('/api/workflow-lib/scan',{root,source:src,label});
+    startJob(d.job, ()=>{
+      toast('扫描完成，已刷新工作流清单');
+      loadWfLib().then(()=>{
+        // focus the list on the source just scanned so empty sources are obvious
+        if($('wflib-source-filter')){ $('wflib-source-filter').value=src; renderWfLib(); }
+      });
+    });
+  }
+  catch(e){ toast(e.message,true); }
+}
+async function doSetScene(id,scene){
+  try{ await api('/api/workflow-lib/scene',{id,scene}); toast('已归到 '+scene); loadWfLib(); }
+  catch(e){ toast(e.message,true); }
+}
+async function doWfResolve(id){
+  const mp=prompt('模型目录绝对路径（用于解析该工作流引用的模型）：','D:\\Ai\\ComfyUI_windows_portable\\ComfyUI\\models');
+  if(!mp) return;
+  try{ const r=(await api('/api/workflow-lib/resolve-models',{id,models_path:mp})).result;
+    toast('解析完成：命中 '+r.found.length+'、缺失 '+r.missing.length+(r.missing.length?'：'+r.missing.join(', '):''));
+  }catch(e){ toast(e.message,true); }
+}
+async function doWfSnapshot(id){
+  try{ const r=(await api('/api/workflow-lib/snapshot',{id})).result; toast('已创建快照（第 '+r.count+' 份）'); }
+  catch(e){ toast(e.message,true); }
+}
+async function doWfRestoreDialog(id){
+  try{ const snaps=(await api('/api/workflow-lib/snapshots?id='+encodeURIComponent(id))).snapshots||[];
+    if(!snaps.length) return toast('该工作流还没有快照',true);
+    const txt=snaps.map((s,i)=>i+': '+s.time+' ('+s.sha256+')').join('\n');
+    const ans=prompt('选择要恢复的快照序号：\n'+txt,'0');
+    if(ans===null) return;
+    const idx=parseInt(ans,10);
+    if(isNaN(idx)) return toast('序号无效',true);
+    const r=(await api('/api/workflow-lib/restore',{id,index:idx})).result;
+    toast('已恢复到：'+r.restored);
+  }catch(e){ toast(e.message,true); }
+}
+async function doExportScene(){
+  const scene=$('wflib-export-scene').value; if(!scene) return toast('请先选择场景',true);
+  try{ const r=(await api('/api/workflow-lib/export',{scene})).result;
+    $('wflib-io-result').innerHTML='<div class="notice">已导出 '+r.count+' 个工作流到 <code>'+esc(r.file)+'</code></div>';
+  }catch(e){ toast(e.message,true); }
+}
+async function doImportBundle(){
+  const zip=$('wflib-import-zip').value.trim(); const inst=$('wflib-import-instance').value;
+  if(!zip||!inst) return toast('请填 zip 路径并选择目标实例',true);
+  if(!confirm('导入到实例 '+inst+'？将把 zip 中的工作流写入该实例的 workflows 目录。')) return;
+  try{ const r=(await api('/api/workflow-lib/import',{zip_path:zip,instance_id:inst})).result;
+    $('wflib-io-result').innerHTML='<div class="notice">已导入 '+r.added.length+' 个工作流到 <code>'+esc(r.base)+'</code></div>';
+  }catch(e){ toast(e.message,true); }
+}
+
+// ---------- ⑭ SSD 共享池 ----------
+let ssdStatus = null;
+async function loadSsdPool(){
+  try{
+    const d = await api('/api/ssd-pool');
+    const s = d.result || {};
+    ssdStatus = s;
+    $('ssd-status').innerHTML = '池目录 <code>'+esc(s.pool||'未配置')+'</code> · 来源 <code>'+esc(s.repo||'未配置')+'</code> · '+
+      '已用 <b>'+esc(s.used_gb)+' GB</b> / 上限 '+esc(s.limit_gb)+' GB ('+esc(s.pct)+'%) · 剩余 '+esc(s.free_gb)+' GB · 文件 '+esc(s.files)+' 个'+
+      (s.exists?'':' <span style="color:#e6a23c">（池目录尚不存在，升温首个模型时自动创建）</span>');
+    $('ssd-bar').style.width = Math.min(100, s.pct||0)+'%';
+    // mounted instances
+    const insts = (await api('/api/instances')).instances || [];
+    const sel = $('ssd-instance'); const old = sel.value;
+    sel.innerHTML = insts.map(i=>'<option value="'+esc(i.id)+'">'+esc(i.name)+'</option>').join('');
+    if(old && [...sel.options].some(o=>o.value===old)) sel.value = old;
+    // category dropdown from YAML categories present as candidates
+    const promoted = s.promoted || [];
+    $('ssd-promoted').innerHTML = promoted.length
+      ? '<table><thead><tr><th>相对路径</th><th>大小 GB</th><th>升温时间</th><th>操作</th></tr></thead><tbody>'+
+        promoted.map(e=>'<tr><td>'+esc(e.rel)+'</td><td>'+esc(e.size_gb)+'</td><td>'+esc(e.time)+'</td><td>'+
+          (e.exists?'<button class="btn" onclick="doSsdDemote(\''+esc(e.rel)+'\')">卸载</button>':'<span style="color:#e6a23c">文件缺失</span>')+'</td></tr>').join('')+
+        '</tbody></table>'
+      : '<div class="notice">池中还没有模型。点「列出可升温模型」选择热点模型升温。</div>';
+  }catch(e){ $('ssd-status').textContent = '读取失败：'+e.message; }
+}
+async function loadSsdCandidates(){
+  try{
+    const cat = $('ssd-cat') ? $('ssd-cat').value : '';
+    const d = await api('/api/ssd-pool/candidates?category='+encodeURIComponent(cat));
+    const r = d.result || {};
+    if(r.error){ $('ssd-candidates').innerHTML='<div class="notice">'+esc(r.error)+'</div>'; return; }
+    const models = r.models || [];
+    // fill category select once
+    const csel = $('ssd-cat'); const oldc = csel.value;
+    const cats = [...new Set(models.map(m=>m.category))].sort();
+    csel.innerHTML = '<option value="">全部</option>'+cats.map(c=>'<option value="'+esc(c)+'">'+esc(c)+'</option>').join('');
+    if(oldc && [...csel.options].some(o=>o.value===oldc)) csel.value = oldc;
+    const shown = models.slice(0, 200);
+    $('ssd-candidates').innerHTML = '<div class="notice">共 '+models.length+' 个模型'+(models.length>shown.length?'，仅显示最大的 '+shown.length+' 个':'')+'。点击升温会复制到 SSD 池，不删除 E 盘源文件。</div>'+
+      '<table><thead><tr><th>模型</th><th>类别</th><th>大小 GB</th><th>操作</th></tr></thead><tbody>'+
+      shown.map(m=>'<tr><td title="'+esc(m.rel)+'">'+esc(m.name)+'</td><td>'+esc(m.category)+'</td><td>'+esc(m.size_gb)+'</td><td>'+
+        (m.in_pool?'<span class="badge">已在池</span>':'<button class="btn" onclick="doSsdPromote(\''+esc(m.rel)+'\')">升温</button>')+'</td></tr>').join('')+
+      '</tbody></table>';
+  }catch(e){ $('ssd-candidates').innerHTML='<div class="notice">读取失败：'+esc(e.message)+'</div>'; }
+}
+async function doSsdPromote(rel){
+  if(!confirm('把 '+rel+' 从仓库复制到 SSD 池？E 盘源文件保留不动。')) return;
+  try{ const d=await api('/api/ssd-pool/promote',{rel}); startJob(d.job,()=>{toast('升温完成');loadSsdPool();loadSsdCandidates();}); }
+  catch(e){ toast(e.message,true); }
+}
+async function doSsdDemote(rel){
+  if(!confirm('从 SSD 池卸载 '+rel+'？仅删除池中副本，E 盘源文件不受影响。')) return;
+  try{ const d=await api('/api/ssd-pool/demote',{rel}); startJob(d.job,()=>{toast('卸载完成');loadSsdPool();loadSsdCandidates();}); }
+  catch(e){ toast(e.message,true); }
+}
+async function doSsdMount(){
+  const iid=$('ssd-instance').value; if(!iid) return toast('请先选择实例',true);
+  if(!confirm('给该实例挂载 SSD 池？会修改其 extra_model_paths.yaml，重启实例后生效。')) return;
+  try{ const d=await api('/api/ssd-pool/mount',{id:iid}); startJob(d.job,()=>{toast('挂载完成，重启实例生效');loadSsdPool();}); }
+  catch(e){ toast(e.message,true); }
+}
+async function doSsdUnmount(){
+  const iid=$('ssd-instance').value; if(!iid) return toast('请先选择实例',true);
+  if(!confirm('从该实例卸载 SSD 池挂载？')) return;
+  try{ const d=await api('/api/ssd-pool/unmount',{id:iid}); startJob(d.job,()=>{toast('已卸载挂载');loadSsdPool();}); }
   catch(e){ toast(e.message,true); }
 }
 

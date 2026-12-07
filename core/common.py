@@ -380,3 +380,36 @@ def read_job_status(jid: str) -> dict | None:
 def job_log(jid: str) -> str:
     p = JOBS_DIR / f"{jid}.log"
     return p.read_text(encoding="utf-8", errors="replace") if p.exists() else ""
+
+
+def list_jobs() -> list[dict]:
+    """List every job we have a status file for, newest first.
+
+    Used by the log viewer so the user can pick a specific task. Reads only
+    the small *.json status files, never the (potentially large) log bodies.
+    """
+    import re
+    out = []
+    for p in JOBS_DIR.glob("*.json"):
+        jid = p.stem
+        if not re.fullmatch(r"[A-Za-z0-9_.-]+", jid):
+            continue
+        d = load_json(p, {})
+        if not isinstance(d, dict):
+            continue
+        lp = JOBS_DIR / f"{jid}.log"
+        # Jobs created by jobs.start() carry kind in id prefix "<kind>-<ts>-<uuid>";
+        # finish() overwrites the status json with the result dict and drops kind,
+        # so fall back to the id prefix for a readable label in the log viewer.
+        kind = d.get("kind", "") or jid.rsplit("-", 2)[0]
+        out.append({
+            "id": jid,
+            "kind": kind,
+            "status": d.get("status", ""),
+            "updated": d.get("updated", ""),
+            "error": d.get("error", ""),
+            "has_log": lp.exists(),
+            "log_size": lp.stat().st_size if lp.exists() else 0,
+        })
+    out.sort(key=lambda x: (x.get("updated") or "", x.get("id") or ""), reverse=True)
+    return out
